@@ -1,0 +1,9 @@
+{
+  "name":"Jarvis - manual local health check (example)",
+  "nodes":[
+    {"parameters":{},"id":"manual-trigger","name":"Manual Trigger","type":"n8n-nodes-base.manualTrigger","typeVersion":1,"position":[0,0]},
+    {"parameters":{"url":"http://127.0.0.1:8000/api/health","options":{"timeout":5000}},"id":"health-check","name":"Jarvis health","type":"n8n-nodes-base.httpRequest","typeVersion":4.2,"position":[240,0]}
+  ],
+  "connections":{"Manual Trigger":{"main":[[{"node":"Jarvis health","type":"main","index":0}]]}},
+  "settings":{"executionOrder":"v1"},"active":false
+}

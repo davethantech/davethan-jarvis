@@ -1,0 +1,212 @@
+"""Isolated Davethan Jarvis pilot. No production writes or automatic external actions."""
+import os, sqlite3, secrets, hashlib, hmac, json, time, urllib.request, urllib.error
+from contextlib import contextmanager, asynccontextmanager
+from pathlib import Path
+from fastapi import FastAPI, Depends, HTTPException, Request, Response
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from argon2 import PasswordHasher
+from argon2.exceptions import VerificationError, InvalidHashError
+from datetime import datetime, timezone
+
+ROOT=Path(__file__).parent
+DB=os.getenv('JARVIS_DB',str(ROOT/'jarvis.db'))
+ph=PasswordHasher()
+@asynccontextmanager
+async def lifespan(app):
+    init()
+    yield
+app=FastAPI(lifespan=lifespan,title='Davethan Jarvis isolated pilot',version='0.3.0',docs_url=None,redoc_url=None,openapi_url=None)
+ROLES={'admin':{'read','audit','manage','approve','knowledge','chat'},'leadership':{'read','audit','approve','chat'},'employee':{'read','chat'}}
+KINDS={'applications','repositories','incidents','workflows','sales','projects','support','finance','hr','subscriptions'}
+# Restrict confidential modules to administrators in this pilot.
+RESTRICTED={'sales','finance','hr','support'}
+@contextmanager
+def db():
+    c=sqlite3.connect(DB, timeout=10); c.row_factory=sqlite3.Row
+    c.execute('PRAGMA foreign_keys=ON')
+    try:
+        with c: yield c
+    finally: c.close()
+def now(): return datetime.now(timezone.utc).isoformat()
+def digest(v): return hashlib.sha256(v.encode()).hexdigest()
+def audit(c,actor,event,details=None):
+    c.execute('INSERT INTO audit(actor,event,details,created) VALUES(?,?,?,?)',(actor,event,json.dumps(details or {},sort_keys=True),now()))
+def init():
+    with db() as c:
+        c.executescript('''CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE NOT NULL,password TEXT NOT NULL,role TEXT NOT NULL,active INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER REFERENCES users(id),csrf TEXT NOT NULL,expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS records(id INTEGER PRIMARY KEY,kind TEXT NOT NULL,name TEXT NOT NULL,status TEXT NOT NULL,notes TEXT NOT NULL,created TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,actor INTEGER,event TEXT,details TEXT,created TEXT);
+CREATE TABLE IF NOT EXISTS documents(id INTEGER PRIMARY KEY,title TEXT,body TEXT,visibility TEXT,created TEXT);
+CREATE TABLE IF NOT EXISTS approvals(id INTEGER PRIMARY KEY,actor INTEGER,action TEXT,payload TEXT,payload_hash TEXT,status TEXT,reviewer INTEGER,created TEXT);
+CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,user_id INTEGER,prompt TEXT,answer TEXT,created TEXT);
+CREATE TABLE IF NOT EXISTS attempts(key TEXT PRIMARY KEY,count INTEGER,until INTEGER);''')
+def bootstrap(email,password,role='admin'):
+    if role not in ROLES or len(password)<14: raise ValueError('Known role and password >=14 characters required')
+    init()
+    with db() as c:
+        c.execute('INSERT INTO users(email,password,role) VALUES(?,?,?)',(email.strip().lower(),ph.hash(password),role)); audit(c,None,'user.provisioned',{'role':role})
+@app.middleware('http')
+async def security(request,call_next):
+    response=await call_next(request)
+    response.headers.update({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
+    return response
+class Login(BaseModel):
+    email:str=Field(max_length=254); password:str=Field(max_length=128)
+def current(request:Request):
+    token=request.cookies.get('jarvis_session','')
+    with db() as c:
+        u=c.execute('SELECT u.id,u.email,u.role,s.csrf FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.active=1',(digest(token),int(time.time()))).fetchone()
+    if not u: raise HTTPException(401,'Sign in required')
+    if request.method not in ('GET','HEAD','OPTIONS') and not hmac.compare_digest(request.headers.get('X-CSRF-Token',''),u['csrf']): raise HTTPException(403,'CSRF validation failed')
+    return dict(u)
+def perm(p):
+    def check(u=Depends(current)):
+        if p not in ROLES.get(u['role'],set()): raise HTTPException(403,'Permission denied')
+        return u
+    return check
+@app.get('/')
+def index(): return FileResponse(ROOT/'static/index.html')
+@app.get('/app.js')
+def js(): return FileResponse(ROOT/'static/app.js',media_type='application/javascript')
+@app.get('/style.css')
+def css(): return FileResponse(ROOT/'static/style.css',media_type='text/css')
+@app.get('/api/health')
+def health():
+    with db() as c: c.execute('SELECT 1').fetchone()
+    return {'status':'ok','mode':'isolated-pilot','production_actions':False}
+@app.post('/api/login')
+def login(body:Login,request:Request,response:Response):
+    email=body.email.strip().lower(); key=digest(email+'|'+(request.client.host if request.client else 'unknown')); t=int(time.time())
+    with db() as c:
+        a=c.execute('SELECT * FROM attempts WHERE key=?',(key,)).fetchone()
+        if a and a['until']>t and a['count']>=5: raise HTTPException(429,'Retry later')
+        c.execute('INSERT INTO attempts VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN until>? THEN count+1 ELSE 1 END,until=CASE WHEN until>? THEN until ELSE ? END',(key,1,t+300,t,t,t+300))
+        u=c.execute('SELECT * FROM users WHERE email=? AND active=1',(email,)).fetchone()
+        try: valid=bool(u and ph.verify(u['password'],body.password))
+        except (VerificationError,InvalidHashError): valid=False
+        if not valid: audit(c,None,'login.failed')
+        else:
+            token=secrets.token_urlsafe(32); csrf=secrets.token_urlsafe(32)
+            c.execute('DELETE FROM attempts WHERE key=?',(key,)); c.execute('INSERT INTO sessions VALUES(?,?,?,?)',(digest(token),u['id'],csrf,t+3600)); audit(c,u['id'],'login.success')
+    if not valid: raise HTTPException(401,'Invalid credentials')
+    response.set_cookie('jarvis_session',token,httponly=True,samesite='strict',secure=os.getenv('JARVIS_SECURE_COOKIE','0')=='1',max_age=3600)
+    return {'email':u['email'],'role':u['role'],'csrf':csrf}
+@app.get('/api/me')
+def me(u=Depends(current)): return u
+@app.post('/api/logout')
+def logout(request:Request,response:Response,u=Depends(current)):
+    with db() as c: c.execute('DELETE FROM sessions WHERE token=?',(digest(request.cookies['jarvis_session']),)); audit(c,u['id'],'logout')
+    response.delete_cookie('jarvis_session'); return {'ok':True}
+@app.get('/api/dashboard')
+def dashboard(u=Depends(perm('read'))):
+    with db() as c:
+        counts={r['kind']:r['n'] for r in c.execute('SELECT kind,count(*) n FROM records GROUP BY kind') if r['kind'] not in RESTRICTED or u['role']=='admin'}
+        pending=c.execute("SELECT count(*) FROM approvals WHERE status='pending'").fetchone()[0] if 'approve' in ROLES[u['role']] else None
+    return {'counts':counts,'pending_approvals':pending,'integrations':{'Google Workspace':'not configured','Hostinger Mail':'not connected','GitHub':'not connected','n8n':'not installed','production monitoring':'not connected'},'production_actions':False}
+class Record(BaseModel):
+    kind:str; name:str=Field(min_length=1,max_length=200); status:str=Field(max_length=100); notes:str=Field(default='',max_length=4000)
+@app.get('/api/records/{kind}')
+def records(kind:str,u=Depends(perm('read'))):
+    if kind not in KINDS: raise HTTPException(404,'Unknown module')
+    if kind in RESTRICTED and u['role']!='admin': raise HTTPException(403,'Restricted module')
+    with db() as c: return [dict(r) for r in c.execute('SELECT * FROM records WHERE kind=? ORDER BY id DESC LIMIT 200',(kind,))]
+@app.post('/api/records')
+def create_record(b:Record,u=Depends(perm('manage'))):
+    if b.kind not in KINDS: raise HTTPException(400,'Unknown module')
+    with db() as c:
+        i=c.execute('INSERT INTO records(kind,name,status,notes,created) VALUES(?,?,?,?,?)',(b.kind,b.name,b.status,b.notes,now())).lastrowid; audit(c,u['id'],'record.created',{'id':i,'kind':b.kind})
+    return {'id':i}
+class Doc(BaseModel):
+    title:str=Field(min_length=1,max_length=200); body:str=Field(min_length=1,max_length=30000); visibility:str='staff'
+@app.post('/api/documents')
+def add_doc(b:Doc,u=Depends(perm('knowledge'))):
+    if b.visibility not in ('staff','admin'): raise HTTPException(400,'Invalid visibility')
+    with db() as c:
+        i=c.execute('INSERT INTO documents(title,body,visibility,created) VALUES(?,?,?,?)',(b.title,b.body,b.visibility,now())).lastrowid; audit(c,u['id'],'document.created',{'id':i})
+    return {'id':i}
+def retrieve(q,u):
+    terms={x.lower().strip('.,?!') for x in q.split() if len(x)>3}
+    with db() as c: rows=[dict(r) for r in c.execute('SELECT * FROM documents WHERE visibility=? OR ?=1',('staff',int(u['role']=='admin')))]
+    return sorted([r for r in rows if any(t in (r['title']+' '+r['body']).lower() for t in terms)],key=lambda r:sum(t in (r['title']+' '+r['body']).lower() for t in terms),reverse=True)[:3]
+@app.get('/api/knowledge')
+def knowledge(q:str='',u=Depends(perm('read'))): return [{ 'id':r['id'],'title':r['title'],'excerpt':r['body'][:1200]} for r in retrieve(q,u)]
+class Chat(BaseModel):
+    prompt:str=Field(min_length=1,max_length=4000)
+@app.post('/api/chat')
+def chat(b:Chat,u=Depends(perm('chat'))):
+    docs=retrieve(b.prompt,u); sources=[{'id':r['id'],'title':r['title']} for r in docs]
+    # Offline mode deliberately reports excerpts, never invents AI results.
+    answer='No matching authorised documents. Live integrations are not configured.' if not docs else '\n\n'.join(f"[{r['id']}] {r['title']}: {r['body'][:1200]}" for r in docs)
+    mode='local keyword retrieval; no LLM call'
+    # Explicit opt-in: only user prompt is sent; stored company documents stay local.
+    if os.getenv('JARVIS_AI_ENABLED')=='1':
+        key=os.getenv('OPENAI_API_KEY',''); model=os.getenv('OPENAI_MODEL','')
+        if not key or not model: raise HTTPException(503,'AI provider is not configured')
+        import httpx
+        try:
+            r=httpx.post('https://api.openai.com/v1/chat/completions',headers={'Authorization':'Bearer '+key},json={'model':model,'messages':[{'role':'system','content':'You are Davethan Jarvis. No company systems or tools are connected. Never claim live data or completed actions.'},{'role':'user','content':b.prompt}],'max_completion_tokens':500},timeout=30)
+            r.raise_for_status(); answer=r.json()['choices'][0]['message']['content']; mode='hosted AI; prompt only, no company documents or tools'; sources=[]
+        except (httpx.HTTPError,KeyError,IndexError,TypeError,ValueError): raise HTTPException(502,'AI provider request failed')
+    with db() as c: audit(c,u['id'],'knowledge.query',{'sources':[r['id'] for r in docs],'mode':mode})
+    return {'answer':answer,'sources':sources,'mode':mode}
+class Action(BaseModel):
+    action:str=Field(max_length=80); payload:dict
+@app.post('/api/approvals')
+def request_action(b:Action,u=Depends(perm('read'))):
+    if b.action not in ('email.send','deployment.request','record.change'): raise HTTPException(400,'Action not supported')
+    raw=json.dumps(b.payload,sort_keys=True,separators=(',',':'))
+    if len(raw)>12000: raise HTTPException(413,'Payload too large')
+    with db() as c:
+        i=c.execute('INSERT INTO approvals(actor,action,payload,payload_hash,status,created) VALUES(?,?,?,?,?,?)',(u['id'],b.action,raw,digest(b.action+'|'+raw),'pending',now())).lastrowid; audit(c,u['id'],'approval.requested',{'id':i})
+    return {'id':i,'status':'pending','execution_enabled':False}
+@app.get('/api/approvals')
+def approvals(u=Depends(current)):
+    with db() as c: return [dict(r) for r in c.execute('SELECT * FROM approvals WHERE actor=? OR ?=1 ORDER BY id DESC LIMIT 200',(u['id'],int('approve' in ROLES[u['role']])))]
+class Decision(BaseModel):
+    decision:str; payload_hash:str
+@app.post('/api/approvals/{id}/decision')
+def decide(id:int,b:Decision,u=Depends(perm('approve'))):
+    if b.decision not in ('approved','rejected'): raise HTTPException(400,'Invalid decision')
+    with db() as c:
+        r=c.execute('SELECT * FROM approvals WHERE id=?',(id,)).fetchone()
+        if not r: raise HTTPException(404,'Not found')
+        if r['actor']==u['id']: raise HTTPException(403,'Independent reviewer required')
+        if not hmac.compare_digest(r['payload_hash'],b.payload_hash) or not hmac.compare_digest(r['payload_hash'],digest(r['action']+'|'+r['payload'])): raise HTTPException(409,'Action changed')
+        n=c.execute("UPDATE approvals SET status=?,reviewer=? WHERE id=? AND status='pending'",(b.decision,u['id'],id)).rowcount
+        if n!=1: raise HTTPException(409,'Already decided')
+        audit(c,u['id'],'approval.'+b.decision,{'id':id})
+    return {'status':b.decision,'executed':False}
+@app.get('/api/github/public')
+def github_public(u=Depends(perm('manage'))):
+    if os.getenv('JARVIS_PUBLIC_READ_ENABLED')!='1': raise HTTPException(503,'Public network reads disabled')
+    import httpx
+    try:
+        r=httpx.get('https://api.github.com/users/davethantech/repos',params={'per_page':100},headers={'Accept':'application/vnd.github+json'},timeout=10,follow_redirects=False)
+        r.raise_for_status(); rows=r.json()
+        return [{'name':x['name'],'url':x['html_url'],'language':x.get('language'),'updated':x.get('updated_at')} for x in rows]
+    except (httpx.HTTPError,ValueError,KeyError,TypeError): raise HTTPException(502,'GitHub read failed')
+@app.get('/api/monitor/public')
+def monitor_public(u=Depends(perm('manage'))):
+    if os.getenv('JARVIS_PUBLIC_READ_ENABLED')!='1': raise HTTPException(503,'Public network reads disabled')
+    import httpx
+    results=[]
+    for url in ('https://davethan.tech/','https://medicore.davethan.tech/','https://dishstack.davethan.tech/','https://springboarderp.davethan.tech/'):
+        start=time.monotonic()
+        try:
+            with httpx.stream('GET',url,timeout=5,follow_redirects=False) as r:
+                results.append({'url':url,'http_status':r.status_code,'response_ms':round((time.monotonic()-start)*1000),'state':'reachable' if 200<=r.status_code<400 else 'http_error'})
+        except httpx.HTTPError: results.append({'url':url,'state':'request_failed'})
+    return {'checked_at':now(),'results':results,'note':'Public HTTP observation only; not internal application health'}
+@app.get('/api/audit')
+def audit_list(u=Depends(perm('audit'))):
+    with db() as c: return [dict(r) for r in c.execute('SELECT * FROM audit ORDER BY id DESC LIMIT 200')]
+import enterprise
+import sys
+enterprise.install(sys.modules[__name__])
+import integrations
+integrations.install(sys.modules[__name__])
+if __name__=='__main__':
+    import argparse,getpass
+    p=argparse.ArgumentParser();p.add_argument('email');p.add_argument('--role',default='admin');a=p.parse_args();bootstrap(a.email,getpass.getpass('New password (14+ characters): '),a.role)

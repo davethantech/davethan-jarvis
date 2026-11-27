@@ -1,0 +1,43 @@
+import sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import app as m
+from fastapi.testclient import TestClient
+import pytest
+@pytest.fixture
+def clients(tmp_path,monkeypatch):
+    monkeypatch.setattr(m,'DB',str(tmp_path/'test.db')); m.bootstrap('admin@test.invalid','very-long-test-password');m.bootstrap('employee@test.invalid','very-long-test-password','employee')
+    a=TestClient(m.app);e=TestClient(m.app)
+    for client,email in [(a,'admin@test.invalid'),(e,'employee@test.invalid')]:
+        r=client.post('/api/login',json={'email':email,'password':'very-long-test-password'});assert r.status_code==200;client.headers['X-CSRF-Token']=r.json()['csrf']
+    return a,e
+
+def test_health(clients): assert clients[0].get('/api/health').json()['production_actions'] is False
+def test_no_public_registration(clients): assert clients[0].post('/api/register',json={}).status_code==404
+def test_rbac(clients):
+    a,e=clients;assert e.get('/api/audit').status_code==403;assert e.get('/api/records/hr').status_code==403;assert e.post('/api/records',json={'kind':'projects','name':'X','status':'test'}).status_code==403
+    assert a.post('/api/records',json={'kind':'projects','name':'X','status':'test'}).status_code==200;assert e.get('/api/records/projects').json()[0]['name']=='X'
+def test_csrf(clients):
+    a,e=clients;assert a.post('/api/records',headers={'X-CSRF-Token':'bad'},json={'kind':'projects','name':'X','status':'test'}).status_code==403
+def test_knowledge_acl(clients):
+    a,e=clients;assert a.post('/api/documents',json={'title':'Private document','body':'Secret marker','visibility':'admin'}).status_code==200
+    assert e.get('/api/knowledge?q=marker').json()==[];assert len(a.get('/api/knowledge?q=marker').json())==1
+    assert e.post('/api/chat',json={'prompt':'marker'}).json()['sources']==[]
+def test_approval(clients):
+    a,e=clients;r=e.post('/api/approvals',json={'action':'email.send','payload':{'to':'test.invalid'}});i=r.json()['id'];h=a.get('/api/approvals').json()[0]['payload_hash'];assert a.post(f'/api/approvals/{i}/decision',json={'decision':'approved','payload_hash':'bad'}).status_code==409
+    assert e.post(f'/api/approvals/{i}/decision',json={'decision':'approved','payload_hash':h}).status_code==403
+    assert a.post(f'/api/approvals/{i}/decision',json={'decision':'approved','payload_hash':h}).json()['executed'] is False
+    assert a.post(f'/api/approvals/{i}/decision',json={'decision':'approved','payload_hash':h}).status_code==409
+def test_logout(clients):
+    a,e=clients;assert e.post('/api/logout').status_code==200;assert e.get('/api/me').status_code==401
+def test_invalid_login_throttle(clients):
+    c=TestClient(m.app)
+    for _ in range(5): assert c.post('/api/login',json={'email':'unknown@test.invalid','password':'bad'}).status_code==401
+    assert c.post('/api/login',json={'email':'unknown@test.invalid','password':'bad'}).status_code==429
+def test_unknown_action(clients): assert clients[0].post('/api/approvals',json={'action':'delete.server','payload':{}}).status_code==400
+def test_public_network_disabled(clients,monkeypatch):
+    monkeypatch.delenv('JARVIS_PUBLIC_READ_ENABLED',raising=False)
+    a,e=clients
+    assert a.get('/api/github/public').status_code==503
+    assert a.get('/api/monitor/public').status_code==503
+    assert e.get('/api/github/public').status_code==403
