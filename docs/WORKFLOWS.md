@@ -16,4 +16,15 @@ Both workflows can also be run manually from n8n. Reports are based on local Jar
 
 The HTTP node attempts each request up to three times. A retry in the same reporting period returns the existing run ID. Failure details are available in n8n execution history. General error routing and delivery to email or chat are outstanding.
 
-The `n8n-health` CI job imports and manually executes the health workflow and both report exports against a disposable Jarvis database with a generated credential. API tests cover authentication, report boundaries, report history access and duplicate requests. The other 18 business workflows still have local review definitions in Jarvis and need dedicated n8n implementations.
+## Monitoring events
+
+| Export | Incoming fields in addition to `event_id` and `asset` | Notification rule |
+|---|---|---|
+| WF03 · Website availability | `http_status`, an HTTP code or null on connection failure | Connection failure or a code outside 200–399 |
+| WF06 · Deployment failure | `outcome`: success, failure, cancelled | Failure |
+| WF13 · Backup verification | `outcome`: verified, missing, corrupt, failed | Any result other than verified |
+| WF19 · Application errors | `error_count` and `window_minutes` | At least five errors per minute in the supplied window |
+
+Configure a second random secret as `JARVIS_OBSERVATION_WORKER_TOKEN` for **Jarvis observation worker**, and a third random secret as the **Jarvis event sender** Header Auth credential in n8n. Both credentials use the Authorization header with a Bearer value. The isolated source sends normalized JSON to the matching n8n webhook after the workflow is published in the test instance. Give each observation a stable event ID. Send an asset label that is suitable for an administrator to see. The exports authenticate the sender, pin the workflow ID, and retry delivery to Jarvis. Repeated identical events return the existing run. Reusing an ID with different data returns a conflict. The workflow records observations and administrator notifications in history and does not execute follow-up actions.
+
+CI imports the health workflow and both report exports and publishes the four webhook exports in a disposable n8n instance. It uses generated credentials and synthetic events. API tests verify chart periods, outcome classification, history permissions, data validation, duplicate handling and audit entries. The production or staging collectors that generate normalized events and any external notification destinations require separate integration configuration. Fourteen additional business workflows still need dedicated n8n implementations.

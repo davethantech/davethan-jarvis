@@ -34,7 +34,9 @@ class VoiceText(BaseModel):
 def install(m):
     app=m.app
     import business_reports
+    import operational_workflows
     business_reports.install(m)
+    operational_workflows.install(m)
     def tables(c):
         # Created by versioned migrations at startup.
         pass

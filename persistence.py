@@ -35,6 +35,14 @@ CREATE INDEX IF NOT EXISTS conversation_turns_parent ON conversation_turns(conve
         PRIMARY KEY(workflow, period_start)
     );
 """),
+    (5, """CREATE TABLE IF NOT EXISTS workflow_events(
+        workflow TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        payload_hash TEXT NOT NULL,
+        run_id INTEGER REFERENCES workflow_runs(id),
+        PRIMARY KEY(workflow, event_id)
+    );
+"""),
 )
 ID_TABLES = frozenset(('users','records','audit','documents','approvals','messages','workflow_runs','agent_profiles','agent_runs','conversations','conversation_turns'))
 

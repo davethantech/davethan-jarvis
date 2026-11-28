@@ -69,22 +69,44 @@ jobs:
           JARVIS_DB: ${{ runner.temp }}/jarvis-health.db
         run: |
           export JARVIS_REPORT_WORKER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-          python -c 'import json, os; print(json.dumps([{"id": "jarvisReportWorker", "name": "Jarvis report worker", "type": "httpHeaderAuth", "data": {"name": "Authorization", "value": "Bearer " + os.environ["JARVIS_REPORT_WORKER_TOKEN"]}}]))' \
-            > "$RUNNER_TEMP/n8n-report-fixture.json"
-          chmod 644 "$RUNNER_TEMP/n8n-report-fixture.json"
+          export JARVIS_OBSERVATION_WORKER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          export JARVIS_EVENT_SENDER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          python - <<'PY' > "$RUNNER_TEMP/n8n-fixtures.json"
+          import json
+          import os
+
+          fixtures = [
+              ("jarvisReportWorker", "Jarvis report worker", "JARVIS_REPORT_WORKER_TOKEN"),
+              ("jarvisObservationWorker", "Jarvis observation worker", "JARVIS_OBSERVATION_WORKER_TOKEN"),
+              ("jarvisEventSender", "Jarvis event sender", "JARVIS_EVENT_SENDER_TOKEN"),
+          ]
+          print(json.dumps([
+              {"id": key, "name": name, "type": "httpHeaderAuth",
+               "data": {"name": "Authorization", "value": "Bearer " + os.environ[env]}}
+              for key, name, env in fixtures
+          ]))
+          PY
+          chmod 644 "$RUNNER_TEMP/n8n-fixtures.json"
           python -m uvicorn app:app --host 127.0.0.1 --port 8000 &
           jarvis_pid=$!
-          trap 'kill "$jarvis_pid"; rm -f "$RUNNER_TEMP/n8n-report-fixture.json"' EXIT
+          trap 'kill "$jarvis_pid"; rm -f "$RUNNER_TEMP/n8n-fixtures.json"' EXIT
           curl --fail --silent --show-error --retry 10 --retry-connrefused \
             http://127.0.0.1:8000/api/health
           docker run --rm --network host --entrypoint /bin/sh \
             -e N8N_DIAGNOSTICS_ENABLED=false -e N8N_VERSION_NOTIFICATIONS_ENABLED=false \
+            -e N8N_LISTEN_ADDRESS=127.0.0.1 -e JARVIS_EVENT_SENDER_TOKEN \
             -v "$PWD/workflows:/tmp/jarvis-workflows:ro" \
-            -v "$RUNNER_TEMP/n8n-report-fixture.json:/tmp/n8n-report-fixture.json:ro" \
+            -v "$PWD/tests/n8n-observations.mjs:/tmp/n8n-observations.mjs:ro" \
+            -v "$RUNNER_TEMP/n8n-fixtures.json:/tmp/n8n-fixtures.json:ro" \
             docker.n8n.io/n8nio/n8n:2.49.7 -ec '
-              n8n import:credentials --input=/tmp/n8n-report-fixture.json
+              n8n import:credentials --input=/tmp/n8n-fixtures.json
               n8n import:workflow --separate --input=/tmp/jarvis-workflows
               n8n execute --id=jarvisHealthSmoke
               n8n execute --id=jarvisWF01Report
               n8n execute --id=jarvisWF15Report
+              for workflow in WF03 WF06 WF13 WF19; do
+                n8n publish:workflow --id="jarvis${workflow}Event"
+              done
+              n8n start &
+              node /tmp/n8n-observations.mjs
             '
