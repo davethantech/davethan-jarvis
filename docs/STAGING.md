@@ -2,6 +2,8 @@
 
 Use a dedicated Linux VM with systemd, Python 3.12 with venv, Nginx, PostgreSQL 16 client tools, and a dedicated PostgreSQL 16 server or service with pgvector. Match the dump and restore tools to the database major version. Use synthetic records and separate accounts for Jarvis and n8n. Do not reuse production domains, database roles, keys, ports, or destinations.
 
+The proposed host profile is Ubuntu 24.04 LTS, 4 vCPU, 16 GB RAM and 160 GB NVMe. Use `jarvis-staging.davethan.tech` and `n8n-staging.davethan.tech` only as configurable DNS examples. Apply the selected Jarvis hostname consistently in the Nginx site and `JARVIS_ALLOWED_HOSTS`. Configure the independent n8n instance with [its environment template](../deploy/n8n-staging-env.example) and [separate TLS proxy](../deploy/nginx-n8n-staging.conf.example). Use distinct service identities, credential stores and test datasets.
+
 ## Provision and install
 
 1. Create the unprivileged system user and group `jarvis-staging`. Create `/etc/jarvis-staging/app.env` from [the environment template](../deploy/staging-env.example) with root ownership and mode 0600. Replace the example hostname and retain the loopback entry for health checks.
@@ -10,7 +12,7 @@ Use a dedicated Linux VM with systemd, Python 3.12 with venv, Nginx, PostgreSQL 
 4. From a trusted checkout use `sudo env JARVIS_STAGING_CONFIRM=isolated bash deploy/staging-release.sh install CHECKOUT FULL_SHA`. Set `JARVIS_STAGING_PYTHON` to an absolute trusted Python 3.12 path when it is outside `/usr/bin`. The script builds a versioned release, sets the active symlink, restarts only the staging unit and checks the loopback health endpoint. Review the journal if activation fails.
 5. Configure the separate HTTPS hostname and certificate in [the Nginx template](../deploy/nginx-staging.conf.example). Run `nginx -t` before enabling the staging site. Restrict ingress to test users and approved source networks. Configure a separate n8n instance and credential store following [the workflow inventory](WORKFLOWS.md).
 
-Secret replacement uses a staged encrypted file and a service restart. For worker and provider secrets coordinate replacement with clients. Prefer overlapping provider keys where supported. The audit HMAC key is intentionally stable and cannot be rotated with this procedure.
+Secret replacement uses a staged encrypted file and a service restart. Apply managed credential drop-ins separately to each worker that needs them. Enable `jarvis-staging-agent.service` and `jarvis-staging-delivery.timer` only after verifying their isolated configuration. For worker and provider secrets coordinate replacement with clients. Rotate audit signing keys with the [verified audit procedure](AUDIT.md).
 
 ## Backup and rollback
 

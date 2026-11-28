@@ -73,6 +73,11 @@ CREATE INDEX IF NOT EXISTS conversation_turns_parent ON conversation_turns(conve
     CREATE TABLE provider_daily_budget(day TEXT PRIMARY KEY, calls INTEGER NOT NULL, micros BIGINT NOT NULL);
     ALTER TABLE audit_signatures ADD COLUMN key_id TEXT;
 """),
+    (10, """CREATE TABLE workflow_deliveries(
+        run_id INTEGER PRIMARY KEY REFERENCES workflow_runs(id),
+        attempts INTEGER NOT NULL, state TEXT NOT NULL, next_attempt BIGINT NOT NULL
+    );
+"""),
 )
 ID_TABLES = frozenset(('users','records','audit','documents','approvals','messages','workflow_runs','agent_profiles','agent_runs','conversations','conversation_turns','agent_tasks','agent_jobs'))
 

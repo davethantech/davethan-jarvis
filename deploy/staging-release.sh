@@ -57,6 +57,11 @@ case ${1:-} in
 esac
 
 install -m 0644 "$release/deploy/$unit" "/etc/systemd/system/$unit"
+for worker in jarvis-staging-agent.service jarvis-staging-delivery.service jarvis-staging-delivery.timer; do
+    if [[ -f $release/deploy/$worker ]]; then
+        install -m 0644 "$release/deploy/$worker" "/etc/systemd/system/$worker"
+    fi
+done
 systemctl daemon-reload
 switch_to "$release"
 if ! systemctl restart "$unit" ||

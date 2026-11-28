@@ -46,13 +46,13 @@ with TestClient(app.app, base_url='https://' + host) as client:
                 report = response.json()
             assert response.status_code == 200
             return report, perf_counter() - start
-        with ThreadPoolExecutor(max_workers=8) as executor:
-            results = list(executor.map(exercise, range(32)))
+        with ThreadPoolExecutor(max_workers=16) as executor:
+            results = list(executor.map(exercise, range(512)))
         reports = [report for report, elapsed in results if report]
         assert len({report['run_id'] for report in reports}) == 1
         assert sum(report['status'] == 'available' for report in reports) == 1
         durations = sorted(elapsed for report, elapsed in results)
-        print(json.dumps({'session': session, 'p95_ms': round(durations[30] * 1000, 1)}))
+        print(json.dumps({'session': session, 'p95_ms': round(durations[486] * 1000, 1)}))
     else:
         assert client.get('/api/knowledge/ranked?q=orchid').json() == []
         assert not client.get('/api/audit?event=document.created').json()
@@ -87,4 +87,4 @@ if __name__ == '__main__':
     probe('jarvis_staging_beta', 'beta.test.invalid',
           {'password': password, 'other_session': alpha['session']})
     print('Independent PostgreSQL tenant instances verified.')
-    print(f"32 mixed requests across 8 threads succeeded, p95 {alpha['p95_ms']} ms.")
+    print(f"512 mixed requests across 16 threads succeeded, p95 {alpha['p95_ms']} ms.")

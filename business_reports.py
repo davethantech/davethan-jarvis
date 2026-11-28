@@ -60,6 +60,8 @@ def install(m):
             }
             run = db.execute('''INSERT INTO workflow_runs(workflow,actor,result,created)
                 VALUES(?,NULL,?,?)''', (workflow, json.dumps(result), now.isoformat())).lastrowid
+            from workflow_delivery import enqueue
+            enqueue(db, run)
             db.execute('UPDATE scheduled_reports SET run_id=? WHERE workflow=? AND period_start=?',
                        (run, workflow, start))
             m.audit(db, None, 'workflow.scheduled_report', {

@@ -248,6 +248,8 @@ import approved_actions
 approved_actions.install(sys.modules[__name__])
 import agent_queue
 agent_queue.install(sys.modules[__name__])
+import workflow_delivery
+workflow_delivery.install(sys.modules[__name__])
 if __name__=='__main__':
     import argparse,getpass
     p=argparse.ArgumentParser();p.add_argument('email');p.add_argument('--role',default='admin');a=p.parse_args();bootstrap(a.email,getpass.getpass('New password (14+ characters): '),a.role)

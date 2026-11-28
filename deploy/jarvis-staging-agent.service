@@ -2,6 +2,7 @@
 Description=DAVETHAN JARVIS staging agent worker
 After=jarvis-staging.service
 Requires=jarvis-staging.service
+PartOf=jarvis-staging.service
 
 [Service]
 User=jarvis-staging

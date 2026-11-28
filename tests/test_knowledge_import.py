@@ -3,7 +3,7 @@ from io import BytesIO
 from zipfile import ZipFile
 
 from pypdf import PdfWriter
-from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, NumberObject
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from test_app import clients
 

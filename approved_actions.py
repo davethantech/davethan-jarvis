@@ -4,9 +4,11 @@ import json
 from typing import Literal
 
 from fastapi import Depends, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 ACTION = 'record.status.change'
+NOTICE = 'notification.relay'
 
 
 class StatusChange(BaseModel):
@@ -17,6 +19,11 @@ class StatusChange(BaseModel):
     new_status: str = Field(min_length=1, max_length=100)
 
 
+class Notice(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    category: Literal['operations_review', 'security_review', 'staging_acceptance']
+
+
 def lock_suffix(db):
     if getattr(db, 'dialect', '') == 'postgresql':
         return ' FOR UPDATE'
@@ -25,14 +32,23 @@ def lock_suffix(db):
 
 
 def install(m):
+    from notification_relay import deliver
+
     @m.app.post('/api/approval-actions/record-status')
     def request_status_change(change: StatusChange, user=Depends(m.perm('manage'))):
-        raw = json.dumps(change.model_dump(), sort_keys=True, separators=(',', ':'))
+        return request(change, ACTION, user)
+
+    @m.app.post('/api/approval-actions/notification')
+    def request_notice(notice: Notice, user=Depends(m.perm('manage'))):
+        return request(notice, NOTICE, user)
+
+    def request(payload, action, user):
+        raw = json.dumps(payload.model_dump(), sort_keys=True, separators=(',', ':'))
         with m.db() as db:
             row = db.execute('''INSERT INTO approvals(actor,action,payload,payload_hash,status,created)
                 VALUES(?,?,?,?,'pending',?)''',
-                (user['id'], ACTION, raw, m.digest(ACTION + '|' + raw), m.now()))
-            m.audit(db, user['id'], 'approval.requested', {'id': row.lastrowid, 'action': ACTION})
+                (user['id'], action, raw, m.digest(action + '|' + raw), m.now()))
+            m.audit(db, user['id'], 'approval.requested', {'id': row.lastrowid, 'action': action})
         return {'id': row.lastrowid, 'status': 'pending'}
 
     @m.app.post('/api/approvals/{approval_id}/execute')
@@ -42,7 +58,8 @@ def install(m):
             approval = db.execute('SELECT * FROM approvals WHERE id=?' + lock, (approval_id,)).fetchone()
             if not approval:
                 raise HTTPException(404, 'Approval not found')
-            if approval['action'] != ACTION:
+            action = approval['action']
+            if action not in {ACTION, NOTICE}:
                 raise HTTPException(409, 'This action has no execution adapter')
             if approval['status'] not in {'approved', 'executed'}:
                 raise HTTPException(409, 'Independent approval required')
@@ -56,10 +73,23 @@ def install(m):
                 or 'approve' not in m.ROLES.get(people.get(approval['reviewer']), set())):
                 raise HTTPException(403, 'Approval participants no longer have permission')
             raw = approval['payload']
-            if not hmac.compare_digest(approval['payload_hash'], m.digest(ACTION + '|' + raw)):
+            if not hmac.compare_digest(approval['payload_hash'], m.digest(action + '|' + raw)):
                 raise HTTPException(409, 'Approved payload changed')
             if approval['status'] == 'executed':
                 return {'id': approval_id, 'status': 'executed', 'repeated': True}
+            if action == NOTICE:
+                try:
+                    notice = Notice.model_validate_json(raw)
+                    deliver('approval', approval_id, notice.model_dump())
+                except ValidationError:
+                    raise HTTPException(409, 'Approved payload is invalid')
+                except HTTPException as error:
+                    m.audit(db, user['id'], 'approval.delivery_failed', {'id': approval_id, 'status': error.status_code})
+                    return JSONResponse({'detail': error.detail}, status_code=error.status_code)
+                db.execute("UPDATE approvals SET status='executed' WHERE id=?", (approval_id,))
+                m.audit(db, user['id'], 'approval.executed', {'id': approval_id, 'action': action,
+                        'requester': approval['actor'], 'reviewer': approval['reviewer']})
+                return {'id': approval_id, 'status': 'executed', 'repeated': False}
             try:
                 change = StatusChange.model_validate_json(raw)
             except ValidationError:

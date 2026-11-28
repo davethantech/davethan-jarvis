@@ -191,6 +191,9 @@ def install(m):
             created = db.execute('''INSERT INTO workflow_runs(workflow,actor,result,created)
                 VALUES(?,NULL,?,?)''', (event.workflow, json.dumps(result), m.now()))
             run = created.lastrowid
+            if alert:
+                from workflow_delivery import enqueue
+                enqueue(db, run)
             db.execute('UPDATE workflow_events SET run_id=? WHERE workflow=? AND event_id=?',
                        (run, event.workflow, event.event_id))
             m.audit(db, None, 'workflow.observation', {
