@@ -244,6 +244,8 @@ import github_activity
 github_activity.install(sys.modules[__name__])
 import knowledge_import
 knowledge_import.install(sys.modules[__name__])
+import approved_actions
+approved_actions.install(sys.modules[__name__])
 if __name__=='__main__':
     import argparse,getpass
     p=argparse.ArgumentParser();p.add_argument('email');p.add_argument('--role',default='admin');a=p.parse_args();bootstrap(a.email,getpass.getpass('New password (14+ characters): '),a.role)
