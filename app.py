@@ -2,12 +2,13 @@
 import os, secrets, hashlib, hmac, json, time, urllib.request, urllib.error
 from contextlib import contextmanager, asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI, Depends, HTTPException, Request, Response
+from fastapi import FastAPI, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError, InvalidHashError
 from datetime import datetime, timezone
+import audit_integrity
 
 ROOT=Path(__file__).parent
 DB=os.getenv('JARVIS_DB',str(ROOT/'jarvis.db'))
@@ -29,7 +30,7 @@ def db():
 def now(): return datetime.now(timezone.utc).isoformat()
 def digest(v): return hashlib.sha256(v.encode()).hexdigest()
 def audit(c,actor,event,details=None):
-    c.execute('INSERT INTO audit(actor,event,details,created) VALUES(?,?,?,?)',(actor,event,json.dumps(details or {},sort_keys=True),now()))
+    audit_integrity.append(c, actor, event, json.dumps(details or {}, sort_keys=True), now())
 def init():
     with db() as c:
         migrate(c)
@@ -212,8 +213,20 @@ def monitor_public(u=Depends(perm('manage'))):
         except httpx.HTTPError: results.append({'url':url,'state':'request_failed'})
     return {'checked_at':now(),'results':results,'note':'Public HTTP observation only; not internal application health'}
 @app.get('/api/audit')
-def audit_list(u=Depends(perm('audit'))):
-    with db() as c: return [dict(r) for r in c.execute('SELECT * FROM audit ORDER BY id DESC LIMIT 200')]
+def audit_list(event: str | None = Query(default=None, max_length=100),
+               actor: int | None = Query(default=None, ge=1),
+               before: int | None = Query(default=None, ge=1),
+               u=Depends(perm('audit'))):
+    with db() as c:
+        return [dict(r) for r in c.execute('''SELECT * FROM audit
+            WHERE (CAST(? AS TEXT) IS NULL OR event=?) AND (CAST(? AS INTEGER) IS NULL OR actor=?)
+                AND (CAST(? AS INTEGER) IS NULL OR id<?) ORDER BY id DESC LIMIT 200''',
+            (event, event, actor, actor, before, before))]
+
+@app.get('/api/audit/integrity')
+def audit_check(u=Depends(perm('manage'))):
+    with db() as c:
+        return audit_integrity.verify(c)
 import enterprise
 import sys
 enterprise.install(sys.modules[__name__])

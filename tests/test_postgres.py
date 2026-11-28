@@ -16,7 +16,7 @@ def test_postgres_migrations_and_insert(monkeypatch):
         p.migrate(c)
     with p.connect('unused') as c:
         p.migrate(c)
-        assert [r[0] for r in c.execute('SELECT version FROM schema_migrations ORDER BY version')]==[1,2,3,4,5,6]
+        assert [r[0] for r in c.execute('SELECT version FROM schema_migrations ORDER BY version')]==[1,2,3,4,5,6,7]
         row=c.execute("INSERT INTO documents(title,body,visibility,created) VALUES(?,?,?,?)",('example','sample','staff','test'))
         assert row.lastrowid
         c.execute("INSERT INTO document_vectors(document_id,model,content_hash,embedding) VALUES(?,?,?,?::vector)",(row.lastrowid,'test','hash','[1,0]'))
@@ -46,6 +46,7 @@ def test_postgres_rag_and_conversation_routes(monkeypatch):
             monkeypatch.setenv('OPENAI_EMBEDDING_MODEL', 'fixture')
             report_token = secrets.token_urlsafe(32)
             monkeypatch.setenv('JARVIS_REPORT_WORKER_TOKEN', report_token)
+            monkeypatch.setenv('JARVIS_AUDIT_HMAC_KEY', secrets.token_urlsafe(32))
             monkeypatch.delenv('JARVIS_RAG_EXTERNAL_ENABLED', raising=False)
             marker = 'unique-terminal-passage'
             monkeypatch.setattr(vector_store, 'embeddings', lambda texts: [
@@ -102,5 +103,7 @@ def test_postgres_rag_and_conversation_routes(monkeypatch):
                 assert client.post(report_path, headers=headers).json() == {
                     'run_id': report.json()['run_id'], 'status': 'already_available',
                 }
+                assert client.get('/api/audit?event=workflow.scheduled_report').status_code == 200
+                assert client.get('/api/audit/integrity').json()['status'] == 'verified'
         finally:
             control.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(schema)))

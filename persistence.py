@@ -50,6 +50,15 @@ CREATE INDEX IF NOT EXISTS conversation_turns_parent ON conversation_turns(conve
     );
     CREATE INDEX IF NOT EXISTS agent_tasks_owner ON agent_tasks(actor, id);
 """),
+    (7, """CREATE TABLE IF NOT EXISTS audit_signatures(
+        audit_id INTEGER PRIMARY KEY REFERENCES audit(id), mac TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS audit_chain(
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1), first_id INTEGER, head_id INTEGER,
+        head_mac TEXT NOT NULL, key_check TEXT
+    );
+    INSERT INTO audit_chain(singleton,head_mac) VALUES(1,'');
+"""),
 )
 ID_TABLES = frozenset(('users','records','audit','documents','approvals','messages','workflow_runs','agent_profiles','agent_runs','conversations','conversation_turns','agent_tasks'))
 

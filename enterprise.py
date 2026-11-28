@@ -44,9 +44,21 @@ def install(m):
     def update(kind:str,id:int,b:Update,u=Depends(m.perm('manage'))):
         if kind not in m.KINDS: raise HTTPException(404,'Unknown module')
         with m.db() as c:
-            n=c.execute('UPDATE records SET name=?,status=?,notes=? WHERE kind=? AND id=?',(b.name,b.status,b.notes,kind,id)).rowcount
-            if not n: raise HTTPException(404,'Record not found')
-            m.audit(c,u['id'],'record.updated',{'kind':kind,'id':id})
+            query = 'SELECT name,status,notes FROM records WHERE kind=? AND id=?'
+            if getattr(c, 'dialect', '') == 'postgresql':
+                query += ' FOR UPDATE'
+            else:
+                c.execute('BEGIN IMMEDIATE')
+            before = c.execute(query, (kind, id)).fetchone()
+            if not before:
+                raise HTTPException(404, 'Record not found')
+            c.execute('UPDATE records SET name=?,status=?,notes=? WHERE kind=? AND id=?',
+                      (b.name, b.status, b.notes, kind, id))
+            m.audit(c, u['id'], 'record.updated', {
+                'kind': kind, 'id': id,
+                'changed_fields': [field for field in ('name', 'status', 'notes')
+                                   if before[field] != getattr(b, field)],
+            })
         return {'id':id,'updated':True}
     @app.get('/api/knowledge/ranked')
     def ranked(q:str='',u=Depends(m.perm('read'))):
