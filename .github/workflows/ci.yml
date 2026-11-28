@@ -104,7 +104,7 @@ jobs:
               n8n execute --id=jarvisHealthSmoke
               n8n execute --id=jarvisWF01Report
               n8n execute --id=jarvisWF15Report
-              for workflow in WF03 WF06 WF13 WF19; do
+              for workflow in WF02 WF03 WF04 WF05 WF06 WF07 WF08 WF09 WF10 WF11 WF12 WF13 WF14 WF16 WF17 WF18 WF19 WF20; do
                 n8n publish:workflow --id="jarvis${workflow}Event"
               done
               n8n start &

@@ -14,6 +14,20 @@ from test_app import clients
     ('WF13', {'outcome': 'verified'}, 'recorded'),
     ('WF19', {'error_count': 25, 'window_minutes': 5}, 'attention_required'),
     ('WF19', {'error_count': 24, 'window_minutes': 5}, 'recorded'),
+    ('WF02', {'state': 'healthy'}, 'recorded'),
+    ('WF04', {'days_remaining': 30}, 'attention_required'),
+    ('WF05', {'commits': 0, 'pull_requests': 1}, 'attention_required'),
+    ('WF07', {'subject': 'Synthetic billing question'}, 'attention_required'),
+    ('WF08', {'topic': 'support'}, 'attention_required'),
+    ('WF09', {'days_remaining': -1, 'completed': True}, 'recorded'),
+    ('WF10', {}, 'pending_approval'),
+    ('WF11', {'impact': 'multiple_users', 'topic': 'technical'}, 'attention_required'),
+    ('WF12', {'days_remaining': 7, 'completed': False}, 'attention_required'),
+    ('WF14', {'days_remaining': 31, 'completed': False}, 'recorded'),
+    ('WF16', {'severity': 'low'}, 'recorded'),
+    ('WF17', {}, 'pending_approval'),
+    ('WF18', {}, 'pending_approval'),
+    ('WF20', {}, 'pending_approval'),
 ])
 def test_observations(clients, monkeypatch, workflow, fields, expected):
     admin, employee = clients
@@ -32,7 +46,19 @@ def test_observations(clients, monkeypatch, workflow, fields, expected):
     assert retry.json() == {'run_id': first.json()['run_id'], 'status': 'already_processed'}
     assert admin.post(path, headers=headers, json=dict(event, asset='Changed')).status_code == 409
     [run] = admin.get('/api/workflow-runs').json()
-    assert bool(json.loads(run['result'])['notification']) == (expected == 'attention_required')
+    result = json.loads(run['result'])
+    assert bool(result['notification']) == (expected != 'recorded')
+    assert 'subject' not in result['observation']
+    approvals = admin.get('/api/approvals').json()
+    assert len(approvals) == (1 if expected == 'pending_approval' else 0)
+    if approvals:
+        approval = approvals[0]
+        assert approval['id'] == result['approval_id']
+        assert employee.get('/api/approvals').json() == []
+        decision = admin.post(f"/api/approvals/{approval['id']}/decision", json={
+            'decision': 'approved', 'payload_hash': approval['payload_hash'],
+        })
+        assert decision.json() == {'status': 'approved', 'executed': False}
     assert employee.get('/api/workflow-runs').status_code == 403
     [audit] = [item for item in admin.get('/api/audit').json() if item['event'] == 'workflow.observation']
     assert 'Test asset' not in audit['details']

@@ -105,7 +105,7 @@ def logout(request:Request,response:Response,u=Depends(current)):
 def dashboard(u=Depends(perm('read'))):
     with db() as c:
         counts={r['kind']:r['n'] for r in c.execute('SELECT kind,count(*) n FROM records GROUP BY kind') if r['kind'] not in RESTRICTED or u['role']=='admin'}
-        pending=c.execute("SELECT count(*) FROM approvals WHERE status='pending'").fetchone()[0] if 'approve' in ROLES[u['role']] else None
+        pending=c.execute("SELECT count(*) FROM approvals WHERE status='pending' AND (actor IS NOT NULL OR ?=1)",(int(u['role']=='admin'),)).fetchone()[0] if 'approve' in ROLES[u['role']] else None
     return {'counts':counts,'pending_approvals':pending,'integrations':{'Google Workspace':'not configured','Hostinger Mail':'not connected','GitHub':'not connected','n8n':'not installed','production monitoring':'not connected'},'production_actions':False}
 class Record(BaseModel):
     kind:str; name:str=Field(min_length=1,max_length=200); status:str=Field(max_length=100); notes:str=Field(default='',max_length=4000)
@@ -165,7 +165,10 @@ def request_action(b:Action,u=Depends(perm('read'))):
     return {'id':i,'status':'pending','execution_enabled':False}
 @app.get('/api/approvals')
 def approvals(u=Depends(current)):
-    with db() as c: return [dict(r) for r in c.execute('SELECT * FROM approvals WHERE actor=? OR ?=1 ORDER BY id DESC LIMIT 200',(u['id'],int('approve' in ROLES[u['role']])))]
+    with db() as c:
+        return [dict(r) for r in c.execute('''SELECT * FROM approvals
+            WHERE actor=? OR (?=1 AND (actor IS NOT NULL OR ?=1)) ORDER BY id DESC LIMIT 200''',
+            (u['id'], int('approve' in ROLES[u['role']]), int(u['role']=='admin')))]
 class Decision(BaseModel):
     decision:str; payload_hash:str
 @app.post('/api/approvals/{id}/decision')
@@ -174,6 +177,8 @@ def decide(id:int,b:Decision,u=Depends(perm('approve'))):
     with db() as c:
         r=c.execute('SELECT * FROM approvals WHERE id=?',(id,)).fetchone()
         if not r: raise HTTPException(404,'Not found')
+        if r['actor'] is None and u['role'] != 'admin':
+            raise HTTPException(404, 'Not found')
         if r['actor']==u['id']: raise HTTPException(403,'Independent reviewer required')
         if (
             not b.payload_hash.isascii()
