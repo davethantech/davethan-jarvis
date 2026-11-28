@@ -27,7 +27,7 @@ class Update(BaseModel):
     notes:str=Field(default='',max_length=4000)
 class Agent(BaseModel):
     name:str=Field(min_length=1,max_length=100)
-    department:str=Field(pattern='^(operations|sales|support|projects|finance|hr|executive)$')
+    department:str=Field(pattern='^(operations|sales|support|projects|finance|hr|executive|devops|knowledge)$')
 class VoiceText(BaseModel):
     text:str=Field(min_length=1,max_length=4000)
 

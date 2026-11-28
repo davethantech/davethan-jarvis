@@ -43,8 +43,15 @@ CREATE INDEX IF NOT EXISTS conversation_turns_parent ON conversation_turns(conve
         PRIMARY KEY(workflow, event_id)
     );
 """),
+    (6, """CREATE TABLE IF NOT EXISTS agent_tasks(
+        id INTEGER PRIMARY KEY, profile_id INTEGER NOT NULL REFERENCES agent_profiles(id),
+        actor INTEGER NOT NULL REFERENCES users(id), status TEXT NOT NULL,
+        steps INTEGER NOT NULL, created TEXT NOT NULL, updated TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS agent_tasks_owner ON agent_tasks(actor, id);
+"""),
 )
-ID_TABLES = frozenset(('users','records','audit','documents','approvals','messages','workflow_runs','agent_profiles','agent_runs','conversations','conversation_turns'))
+ID_TABLES = frozenset(('users','records','audit','documents','approvals','messages','workflow_runs','agent_profiles','agent_runs','conversations','conversation_turns','agent_tasks'))
 
 class Row(dict):
     def __getitem__(self, key):

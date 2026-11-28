@@ -9,6 +9,8 @@ DEPARTMENTS = {
     'sales': ('sales',), 'support': ('support',), 'projects': ('projects',),
     'finance': ('finance','subscriptions'), 'hr': ('hr',),
     'executive': ('applications','projects','incidents','sales','finance'),
+    'devops': ('repositories','applications','incidents'),
+    'knowledge': (),
 }
 class Question(BaseModel):
     prompt: str = Field(min_length=1, max_length=4000)
@@ -22,8 +24,10 @@ def install(m):
     import vector_store
     vector_store.install(m)
     import conversations, agent_tools
+    import agent_orchestration
     conversations.install(m)
     agent_tools.install(m)
+    agent_orchestration.install(m)
     @m.app.post('/api/intelligence/rag')
     def rag(b: Question, u=Depends(m.perm('chat'))):
         docs = vector_store.search(m,b.prompt) if os.getenv('JARVIS_VECTOR_ENABLED')=='1' else retrieve(m,b.prompt,u)
