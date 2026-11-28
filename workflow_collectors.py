@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import hashlib
 import socket
 import ssl
+import time
 from urllib.parse import urlsplit
 
 import httpx
@@ -61,7 +62,7 @@ def normalized(source):
     } for row in rows if row['subject']]
 
 
-def collect(source):
+def collect(source, source_file=False):
     enabled('JARVIS_COLLECTORS_ENABLED')
     base, host, token = config('JARVIS_COLLECTOR_N8N_URL', 'JARVIS_COLLECTOR_N8N_HOST',
                                'JARVIS_COLLECTOR_N8N_TOKEN')
@@ -70,16 +71,34 @@ def collect(source):
         or url.query or url.fragment or url.path not in {'', '/'}
         or len(token) < 24 or not token.isascii()):
         raise ValueError('Configure an approved staging n8n endpoint and event credential')
-    workflow, events = normalized(source)
+    if source_file:
+        from event_sources import load, pull
+        workflow, events = pull(load(source))
+    else:
+        workflow, events = normalized(source)
     with httpx.Client(timeout=10, trust_env=False, follow_redirects=False) as client:
         for event in events:
-            response = client.post(base.rstrip('/') + '/webhook/jarvis-' + workflow,
-                                   headers={'Authorization': 'Bearer ' + token}, json=event)
-            response.raise_for_status()
+            for attempt in range(3):
+                try:
+                    response = client.post(base.rstrip('/') + '/webhook/jarvis-' + workflow,
+                                           headers={'Authorization': 'Bearer ' + token}, json=event)
+                    response.raise_for_status()
+                    break
+                except httpx.HTTPStatusError as error:
+                    if attempt == 2 or error.response.status_code not in {429, 500, 502, 503, 504}:
+                        raise
+                except httpx.TransportError:
+                    if attempt == 2:
+                        raise
+                time.sleep(2**attempt)
     return len(events)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('source', choices=['github', 'github-ci', 'mail', 'website', 'tls'])
-    print(f'Delivered {collect(parser.parse_args().source)} observations.')
+    parser.add_argument('source')
+    parser.add_argument('--provider-file', action='store_true')
+    options = parser.parse_args()
+    if not options.provider_file and options.source not in {'github', 'github-ci', 'mail', 'website', 'tls'}:
+        parser.error('Use a built-in source name or a configuration path with --provider-file')
+    print(f'Delivered {collect(options.source, options.provider_file)} observations.')

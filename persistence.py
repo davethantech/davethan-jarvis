@@ -78,6 +78,15 @@ CREATE INDEX IF NOT EXISTS conversation_turns_parent ON conversation_turns(conve
         attempts INTEGER NOT NULL, state TEXT NOT NULL, next_attempt BIGINT NOT NULL
     );
 """),
+    (11, """CREATE TABLE observation_rate(
+        window_id BIGINT PRIMARY KEY, requests INTEGER NOT NULL
+    );
+    CREATE TABLE knowledge_operations(
+        actor INTEGER NOT NULL REFERENCES users(id),
+        operation TEXT NOT NULL, request_key TEXT NOT NULL, request_hash TEXT NOT NULL,
+        result TEXT, PRIMARY KEY(actor, operation, request_key)
+    );
+"""),
 )
 ID_TABLES = frozenset(('users','records','audit','documents','approvals','messages','workflow_runs','agent_profiles','agent_runs','conversations','conversation_turns','agent_tasks','agent_jobs'))
 

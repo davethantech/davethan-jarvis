@@ -1,6 +1,8 @@
 """Process authenticated observations from isolated monitoring systems."""
 import hmac
 import json
+import os
+import time
 from credentials import secret
 from typing import Annotated, Literal
 
@@ -158,6 +160,22 @@ def ingest_identity(credentials: HTTPAuthorizationCredentials | None = Depends(b
 def install(m):
     @m.app.post('/api/automation/observations', dependencies=[Depends(ingest_identity)])
     def observe(event: Event):
+        try:
+            limit = int(os.getenv('JARVIS_OBSERVATION_RATE_LIMIT', '600'))
+            if not 1 <= limit <= 10000:
+                raise ValueError
+        except ValueError:
+            raise HTTPException(503, 'Invalid observation rate limit')
+        window = int(time.time()) // 60
+        with m.db() as db:
+            reserved = db.execute('''INSERT INTO observation_rate(window_id,requests) VALUES(?,1)
+                ON CONFLICT(window_id) DO UPDATE SET requests=observation_rate.requests+1
+                WHERE observation_rate.requests<?''', (window, limit))
+            if reserved.rowcount != 1:
+                raise HTTPException(429, 'Observation rate limit exceeded',
+                                    headers={'Retry-After': str(60 - int(time.time()) % 60)})
+            if window % 60 == 0:
+                db.execute('DELETE FROM observation_rate WHERE window_id<?', (window - 1440,))
         raw = event.model_dump_json()
         payload_hash = m.digest(raw)
         name, alert, message = classify(event)

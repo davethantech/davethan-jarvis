@@ -59,3 +59,23 @@ def test_binary_document_import_is_bounded_and_private(clients):
     assert len(admin.get('/api/knowledge/ranked?q=orchard').json()) == 3
     assert employee.get('/api/knowledge/ranked?q=orchard').json() == []
     assert admin.post('/api/knowledge/import', json={'files': [fixture('invalid.pdf', b'bad')]}).status_code == 422
+
+
+def test_import_resume_and_malicious_archives(clients):
+    admin, _ = clients
+    route = '/api/knowledge/import'
+    headers = {'Idempotency-Key': 'fixture-batch'}
+    files = {'files': [fixture('memo.txt', b'Batch fixture')]}
+    first = admin.post(route, headers=headers, json=files)
+    assert first.status_code == 200
+    assert admin.post(route, headers=headers, json=files).json() == first.json()
+    assert admin.post(route, headers=headers, json={'files': [fixture('new.txt', b'new')]}).status_code == 409
+    from zipfile import ZIP_DEFLATED
+    archive = BytesIO()
+    with ZipFile(archive, 'w', compression=ZIP_DEFLATED) as file:
+        file.writestr('word/document.xml', b'x' * 1_000_001)
+    assert admin.post(route, json={'files': [fixture('oversized.docx', archive.getvalue())]}).status_code == 422
+    archive = BytesIO()
+    with ZipFile(archive, 'w') as file:
+        file.writestr('word/document.xml', b'<!DOCTYPE x [<!ENTITY x SYSTEM "file:///tmp/fixture">]><x>&x;</x>')
+    assert admin.post(route, json={'files': [fixture('entity.docx', archive.getvalue())]}).status_code == 422

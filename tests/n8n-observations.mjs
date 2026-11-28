@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { setTimeout } from 'node:timers/promises';
 
 const base = 'http://127.0.0.1:5678';
@@ -10,24 +11,12 @@ for (let attempt = 0; ; attempt++) {
 }
 
 const fixtures = {
-    wf02: { state: 'degraded' },
     wf03: { http_status: 503 },
     wf04: { days_remaining: 7 },
     wf05: { commits: 1, pull_requests: 1 },
     wf06: { outcome: 'failure' },
     wf07: { subject: 'Fixture support request' },
-    wf08: { topic: 'billing' },
-    wf09: { days_remaining: 1, completed: false },
-    wf10: {},
-    wf11: { impact: 'service_down', topic: 'technical' },
-    wf12: { days_remaining: 5, completed: false },
-    wf13: { outcome: 'missing' },
-    wf14: { days_remaining: 20, completed: false },
-    wf16: { severity: 'critical' },
-    wf17: {},
-    wf18: {},
-    wf19: { error_count: 10, window_minutes: 2 },
-    wf20: {},
+    ...JSON.parse(readFileSync('/tmp/jarvis-provider-events.json', 'utf8')),
 };
 const approvalWorkflows = new Set(['wf10', 'wf17', 'wf18', 'wf20']);
 for (const [workflow, observation] of Object.entries(fixtures)) {
