@@ -1,8 +1,10 @@
 from datetime import datetime, timedelta, timezone
+import secrets
 
 import pytest
 
 import audit_retention
+from test_app import clients, m
 
 
 @pytest.mark.parametrize('mode', ['COMPLIANCE', 'GOVERNANCE'])
@@ -27,3 +29,18 @@ def test_immutable_checkpoint_requires_verified_compliance(tmp_path, monkeypatch
     assert calls[0][calls[0].index('--if-none-match') + 1] == '*'
     assert calls[0][calls[0].index('--object-lock-mode') + 1] == 'COMPLIANCE'
     assert calls[1][-2:] == ('--version-id', 'fixture-version')
+
+
+def test_signed_segments_link_at_cursor(clients, monkeypatch):
+    monkeypatch.setenv('JARVIS_AUDIT_HMAC_KEY', secrets.token_urlsafe(32))
+    with m.db() as db:
+        m.audit(db, None, 'fixture.first')
+        m.audit(db, None, 'fixture.second')
+        first = audit_retention.capture_segment(db, 0, 1)
+        row = first['records'][0]
+        assert row['event'] == 'fixture.first'
+        second = audit_retention.capture_segment(db, row['id'], 1)
+        assert second['previous_mac'] == row['mac']
+        assert second['records'][0]['event'] == 'fixture.second'
+        with pytest.raises(ValueError, match='not a signed audit record'):
+            audit_retention.capture_segment(db, row['id'] + 100, 1)

@@ -33,6 +33,7 @@ def publish(path, bucket, owner, prefix, days):
     receipt = aws(
         'put-object', *arguments, '--body', str(path), '--if-none-match', '*',
         '--checksum-algorithm', 'SHA256', '--checksum-sha256', digest,
+        '--server-side-encryption', 'AES256',
         '--object-lock-mode', 'COMPLIANCE', '--object-lock-retain-until-date', expiration.isoformat(),
     )
     version = receipt.get('VersionId')
@@ -45,6 +46,29 @@ def publish(path, bucket, owner, prefix, days):
     return {'bucket': bucket, 'key': key, 'version': version, 'retain_until': retain_until.isoformat()}
 
 
+def capture_segment(db, after, limit):
+    if after < 0 or not 1 <= limit <= 500:
+        raise ValueError('Use a nonnegative cursor and a segment limit from 1 to 500')
+    checkpoint = capture(db)
+    previous_mac = ''
+    if after:
+        prior = db.execute('SELECT mac FROM audit_signatures WHERE audit_id=?', (after,)).fetchone()
+        if not prior:
+            raise ValueError('The segment cursor is not a signed audit record')
+        previous_mac = prior['mac']
+    rows = [dict(row) for row in db.execute('''SELECT a.id,a.actor,a.event,a.details,a.created,s.mac,
+        COALESCE(s.key_id,c.key_check) AS key_id FROM audit a
+        JOIN audit_signatures s ON s.audit_id=a.id CROSS JOIN audit_chain c
+        WHERE a.id>? AND a.id<=? ORDER BY a.id LIMIT ?''', (after, checkpoint['head_id'], limit))]
+    if not rows:
+        raise ValueError('No additional signed records')
+    segment = {'version': 1, 'kind': 'signed_audit_segment',
+               'after': after, 'previous_mac': previous_mac, 'records': rows}
+    if len(json.dumps(segment).encode()) > 8 * 1024**2:
+        raise ValueError('Segment exceeds eight MiB. Reduce the limit.')
+    return segment
+
+
 def main():
     import app
 
@@ -54,11 +78,19 @@ def main():
     parser.add_argument('--owner', required=True)
     parser.add_argument('--prefix', required=True)
     parser.add_argument('--days', required=True, type=int)
+    parser.add_argument('--after', type=int, help='Last archived audit ID. Use 0 for the first signed segment.')
+    parser.add_argument('--limit', type=int, default=500)
     arguments = parser.parse_args()
     with app.db() as db:
-        checkpoint = capture(db)
-    path = arguments.directory / f"head-{checkpoint['head_id']}-{checkpoint['head_mac']}.json"
-    write_checkpoint(path, checkpoint)
+        if arguments.after is None:
+            document = capture(db)
+            name = f"head-{document['head_id']}-{document['head_mac']}.json"
+        else:
+            document = capture_segment(db, arguments.after, arguments.limit)
+            first, last = document['records'][0], document['records'][-1]
+            name = f"segment-{first['id']}-{last['id']}-{last['mac']}.json"
+    path = arguments.directory / name
+    write_checkpoint(path, document)
     print(json.dumps(publish(path, arguments.bucket, arguments.owner, arguments.prefix, arguments.days)))
 
 

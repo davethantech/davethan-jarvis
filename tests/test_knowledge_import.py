@@ -35,6 +35,9 @@ def test_binary_document_import_is_bounded_and_private(clients):
     word = BytesIO()
     with ZipFile(word, 'w') as archive:
         archive.writestr('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Binary orchard</w:t></w:r></w:p></w:body></w:document>')
+    odt = BytesIO()
+    with ZipFile(odt, 'w') as archive:
+        archive.writestr('content.xml', '<document xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><text:p>Binary orchard</text:p></document>')
     writer = PdfWriter()
     page = writer.add_blank_page(width=200, height=200)
     name = NameObject
@@ -50,8 +53,9 @@ def test_binary_document_import_is_bounded_and_private(clients):
     writer.write(pdf)
     result = admin.post('/api/knowledge/import', json={'files': [
         fixture('fixture.docx', word.getvalue()), fixture('fixture.pdf', pdf.getvalue()),
+        fixture('fixture.odt', odt.getvalue()),
     ]})
     assert result.status_code == 200, result.text
-    assert len(admin.get('/api/knowledge/ranked?q=orchard').json()) == 2
+    assert len(admin.get('/api/knowledge/ranked?q=orchard').json()) == 3
     assert employee.get('/api/knowledge/ranked?q=orchard').json() == []
     assert admin.post('/api/knowledge/import', json={'files': [fixture('invalid.pdf', b'bad')]}).status_code == 422

@@ -84,6 +84,7 @@ jobs:
           done
           export JARVIS_ALPHA_FIXTURE_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
           export JARVIS_BETA_FIXTURE_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          export JARVIS_AUDIT_HMAC_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
           psql -X -v ON_ERROR_STOP=1 -d jarvis_test \
             -v alpha="$JARVIS_ALPHA_FIXTURE_SECRET" -v beta="$JARVIS_BETA_FIXTURE_SECRET" <<'SQL'
           CREATE ROLE jarvis_alpha LOGIN PASSWORD :'alpha';
@@ -103,6 +104,14 @@ jobs:
           SH
           test "$(psql -X -At -d jarvis_staging_restore_alpha -c "SELECT title FROM documents")" = 'Alpha Orchid'
           test "$(psql -X -At -d jarvis_staging_restore_alpha -c "SELECT '[1,2]'::vector")" = '[1,2]'
+          JARVIS_DATABASE_URL='dbname=jarvis_staging_restore_alpha' python - <<'PY'
+          import app
+          import audit_integrity
+
+          with app.db() as db:
+              assert audit_integrity.verify(db)['status'] == 'verified'
+          print('Restored signed audit history verified.')
+          PY
       - name: Verify native install, HTTPS, and release rollback
         env:
           PGHOST: 127.0.0.1

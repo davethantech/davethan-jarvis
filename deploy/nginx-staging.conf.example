@@ -1,7 +1,7 @@
-# Replace jarvis-staging.example.invalid with the dedicated staging hostname.
+# Configurable example. Replace the server name with the dedicated staging hostname.
 server {
     listen 443 ssl;
-    server_name jarvis-staging.example.invalid;
+    server_name jarvis-staging.davethan.tech;
     ssl_certificate /etc/jarvis-staging/tls/fullchain.pem;
     ssl_certificate_key /etc/jarvis-staging/tls/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;

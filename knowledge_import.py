@@ -1,4 +1,4 @@
-"""Bounded, transactional import of UTF-8 knowledge files."""
+"""Bounded, transactional import of text and binary knowledge files."""
 import base64
 import binascii
 import os
@@ -33,11 +33,11 @@ def decode(file):
     if '/' in name or '\\' in name or any(ord(c) < 32 for c in name):
         raise HTTPException(422, 'Use a filename without a path or control characters')
     suffix = PurePosixPath(name).suffix.lower()
-    if suffix not in {'.txt', '.md', '.csv', '.pdf', '.docx'}:
+    if suffix not in {'.txt', '.md', '.csv', '.pdf', '.docx', '.odt'}:
         raise HTTPException(422, 'Unsupported knowledge file type')
     try:
         raw = base64.b64decode(file.content_base64, validate=True)
-        if suffix in {'.pdf', '.docx'}:
+        if suffix in {'.pdf', '.docx', '.odt'}:
             process = subprocess.run(
                 [sys.executable, '-I', str(Path(__file__).with_name('document_extract.py')), suffix],
                 input=raw, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=6, check=True,
