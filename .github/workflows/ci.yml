@@ -103,6 +103,17 @@ jobs:
           SH
           test "$(psql -X -At -d jarvis_staging_restore_alpha -c "SELECT title FROM documents")" = 'Alpha Orchid'
           test "$(psql -X -At -d jarvis_staging_restore_alpha -c "SELECT '[1,2]'::vector")" = '[1,2]'
+      - name: Verify native install, HTTPS, and release rollback
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: jarvis_test
+          PGPASSWORD: disposable_ci_only
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nginx python3-venv
+          createdb --maintenance-db=jarvis_test jarvis_staging_native
+          psql -X -v ON_ERROR_STOP=1 -d jarvis_staging_native -c 'CREATE EXTENSION vector'
+          bash tests/native-staging.sh
 
   n8n-health:
     runs-on: ubuntu-latest
