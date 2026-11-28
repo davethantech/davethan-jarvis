@@ -1,6 +1,6 @@
 # Native isolated staging
 
-Use a dedicated Linux VM with systemd, Python 3 with venv, Nginx, PostgreSQL client tools, and a dedicated PostgreSQL 16 server or service with pgvector. Use synthetic records and separate accounts for Jarvis and n8n. Do not reuse production domains, database roles, keys, ports, or destinations.
+Use a dedicated Linux VM with systemd, Python 3 with venv, Nginx, PostgreSQL 16 client tools, and a dedicated PostgreSQL 16 server or service with pgvector. Match the dump and restore tools to the database major version. Use synthetic records and separate accounts for Jarvis and n8n. Do not reuse production domains, database roles, keys, ports, or destinations.
 
 ## Provision and install
 

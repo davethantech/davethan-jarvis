@@ -61,9 +61,11 @@ with TestClient(app.app, base_url='https://' + host) as client:
 
 
 def probe(db, hostname, payload):
+    tenant = db.rsplit('_', 1)[1]
     env = dict(os.environ, JARVIS_DATABASE_URL=f'dbname={db}',
                JARVIS_ALLOWED_HOSTS=hostname, JARVIS_SECURE_COOKIE='1',
-               JARVIS_REPORT_WORKER_TOKEN=secrets.token_urlsafe(32))
+               JARVIS_REPORT_WORKER_TOKEN=secrets.token_urlsafe(32), PGUSER=f'jarvis_{tenant}',
+               PGPASSWORD=os.environ[f'JARVIS_{tenant.upper()}_FIXTURE_SECRET'])
     result = subprocess.run([sys.executable, '-c', PROBE], env=env,
                             input=json.dumps(payload), text=True,
                             stdout=subprocess.PIPE, check=True)
@@ -71,6 +73,15 @@ def probe(db, hostname, payload):
 
 
 if __name__ == '__main__':
+    import psycopg
+
+    try:
+        psycopg.connect(dbname='jarvis_staging_beta', user='jarvis_alpha',
+                        password=os.environ['JARVIS_ALPHA_FIXTURE_SECRET']).close()
+    except psycopg.OperationalError as error:
+        assert 'permission denied for database' in str(error)
+    else:
+        raise AssertionError('Alpha database role must not connect to Beta')
     password = secrets.token_urlsafe(24)
     alpha = probe('jarvis_staging_alpha', 'alpha.test.invalid', {'password': password})
     probe('jarvis_staging_beta', 'beta.test.invalid',

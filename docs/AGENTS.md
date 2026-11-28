@@ -6,4 +6,8 @@ An administrator can POST a prompt to `/api/agent-profiles/{id}/tasks` when `JAR
 
 The server validates every choice, enforces departmental scope and caps each run at four selections. Repeated calls stop the task. A request for review stops execution and requires the user to invoke the human review tool separately. No provider action can execute an external operation. The caller receives local results and can see task status through `/api/agent-tasks`. Audit entries track task and tool outcomes without retaining prompts.
 
-Tests simulate structured model responses and timeouts. Live provider verification, background resumption after a process interruption, and provider-side rate or spend limits are outstanding.
+Tests simulate structured model responses and timeouts. Live provider verification and provider-side rate or spend limits are outstanding.
+
+For durable work, POST a prompt to `/api/agent-profiles/{id}/jobs` and poll `/api/agent-jobs/{id}` as the job owner. Run `python -m agent_queue` under the staging service identity and environment to dispatch one eligible job. Schedule that command in an isolated worker supervisor. The queue limits each administrator to five pending jobs and permits two attempts with a three-minute lease. A provider failure retries once after 30 seconds. An expired lease can be reclaimed, and a stale worker cannot overwrite the newer worker's result. Provider requests may run again after interruption. Each attempt retains the existing four-selection limit.
+
+Prompts remain in the database while queued or running and are removed on terminal completion. The queue retains task IDs and status. Tool results are not persisted by the worker. Scheduled worker supervision, an interactive queue UI and provider-enforced monetary budgets remain outstanding.

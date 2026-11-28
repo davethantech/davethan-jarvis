@@ -21,6 +21,7 @@ Choose unique passwords of at least 14 characters when prompted. Browse to http:
 ## Tests
 
 See the [requirements and test matrix](docs/REQUIREMENTS.md) and the [isolated provider test guide](docs/PROVIDER_TESTING.md) for verification coverage and remaining acceptance work.
+For isolated Linux installation and recovery, see the [staging guide](docs/STAGING.md) and [staging security assessment](docs/STAGING_SECURITY.md).
 
 `pytest -q` uses temporary SQLite databases and does not call external services. `node --check static/app.js` validates JS syntax. Tests executed in the creation environment, not a fresh installation of the pinned requirements. Dependency versions need a separate security and compatibility audit.
 

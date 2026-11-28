@@ -1,0 +1,106 @@
+"""Durable queue for bounded, read-only agent tasks."""
+import secrets
+import time
+
+from fastapi import Depends, HTTPException
+
+from agent_orchestration import TaskRequest, active_manager, execute_task
+from agent_tools import profile_department
+from integrations import config, enabled
+
+ATTEMPTS = 2
+LEASE_SECONDS = 180
+MAX_PENDING = 5
+
+
+def writer_lock(db):
+    if getattr(db, 'dialect', '') == 'postgresql':
+        return ' FOR UPDATE'
+    db.execute('BEGIN IMMEDIATE')
+    return ''
+
+
+def claim(m, now):
+    token = secrets.token_urlsafe(24)
+    with m.db() as db:
+        lock = writer_lock(db)
+        expired = db.execute('''UPDATE agent_jobs SET status='interrupted',prompt=NULL,
+            lease_token=NULL,lease_until=NULL WHERE status='running' AND lease_until<=?
+            AND attempts>=? RETURNING id,actor''', (now, ATTEMPTS)).fetchall()
+        for row in expired:
+            m.audit(db, row['actor'], 'agent.job_interrupted', {'job_id': row['id']})
+        waiter = db.execute('''SELECT id,actor,profile_id,prompt,attempts FROM agent_jobs
+            WHERE attempts<? AND ((status='queued' AND available_at<=?)
+                OR (status='running' AND lease_until<=?))
+            ORDER BY id LIMIT 1''' + (lock + ' SKIP LOCKED' if lock else ''),
+            (ATTEMPTS, now, now)).fetchone()
+        if not waiter:
+            return None
+        db.execute('''UPDATE agent_jobs SET status='running',attempts=attempts+1,
+            lease_token=?,lease_until=? WHERE id=?''', (token, now + LEASE_SECONDS, waiter['id']))
+        return dict(waiter, lease_token=token, attempts=waiter['attempts'] + 1)
+
+
+def finish(m, job, result, now):
+    status = result['status']
+    retry = status == 'provider_error' and job['attempts'] < ATTEMPTS
+    with m.db() as db:
+        changed = db.execute('''UPDATE agent_jobs SET status=?,available_at=?,lease_token=NULL,
+            lease_until=NULL,task_id=?,prompt=CASE WHEN ?=1 THEN prompt ELSE NULL END
+            WHERE id=? AND lease_token=? AND status='running' ''',
+            ('queued' if retry else status, now + 30 if retry else now, result.get('id'),
+             int(retry), job['id'], job['lease_token'])).rowcount
+        if changed:
+            m.audit(db, job['actor'], 'agent.job_retry' if retry else 'agent.job_finished',
+                    {'job_id': job['id'], 'status': status, 'attempts': job['attempts']})
+        return bool(changed)
+
+
+def run_one(m):
+    enabled('JARVIS_AGENT_MODEL_ENABLED')
+    enabled('JARVIS_AI_ENABLED')
+    config('OPENAI_API_KEY', 'OPENAI_MODEL')
+    job = claim(m, int(time.time()))
+    if not job:
+        return False
+    try:
+        with m.db() as db:
+            user = active_manager(m, db, job['actor'])
+        result = execute_task(m, job['profile_id'], job['prompt'], user)
+    except HTTPException as error:
+        result = {'status': 'provider_error' if error.status_code == 503 else 'tool_denied'}
+    finish(m, job, result, int(time.time()))
+    return True
+
+
+def install(m):
+    @m.app.post('/api/agent-profiles/{pid}/jobs', status_code=202)
+    def enqueue(pid: int, task: TaskRequest, user=Depends(m.perm('manage'))):
+        with m.db() as db:
+            lock = writer_lock(db)
+            db.execute('SELECT id FROM users WHERE id=?' + lock, (user['id'],)).fetchone()
+            active_manager(m, db, user['id'])
+            profile_department(db, pid)
+            pending = db.execute("""SELECT count(*) FROM agent_jobs
+                WHERE actor=? AND status IN ('queued','running')""", (user['id'],)).fetchone()[0]
+            if pending >= MAX_PENDING:
+                raise HTTPException(429, 'Too many pending agent jobs')
+            job = db.execute('''INSERT INTO agent_jobs(profile_id,actor,prompt,status,available_at)
+                VALUES(?,?,?,'queued',?)''', (pid, user['id'], task.prompt, int(time.time()))).lastrowid
+            m.audit(db, user['id'], 'agent.job_queued', {'job_id': job, 'profile_id': pid})
+        return {'id': job, 'status': 'queued'}
+
+    @m.app.get('/api/agent-jobs/{job_id}')
+    def poll(job_id: int, user=Depends(m.perm('manage'))):
+        with m.db() as db:
+            row = db.execute('''SELECT id,profile_id,status,attempts,task_id FROM agent_jobs
+                WHERE id=? AND actor=?''', (job_id, user['id'])).fetchone()
+        if not row:
+            raise HTTPException(404, 'Agent job not found')
+        return dict(row)
+
+
+if __name__ == '__main__':
+    import app
+
+    run_one(app)

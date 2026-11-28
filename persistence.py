@@ -60,8 +60,17 @@ CREATE INDEX IF NOT EXISTS conversation_turns_parent ON conversation_turns(conve
     );
     INSERT INTO audit_chain(singleton,head_mac) VALUES(1,'');
 """),
+    (8, """CREATE TABLE IF NOT EXISTS agent_jobs(
+        id INTEGER PRIMARY KEY, profile_id INTEGER NOT NULL REFERENCES agent_profiles(id),
+        actor INTEGER NOT NULL REFERENCES users(id), prompt TEXT, status TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0, available_at INTEGER NOT NULL,
+        lease_token TEXT, lease_until INTEGER, task_id INTEGER REFERENCES agent_tasks(id)
+    );
+    CREATE INDEX IF NOT EXISTS agent_jobs_dispatch ON agent_jobs(status, available_at, id);
+    CREATE INDEX IF NOT EXISTS agent_jobs_actor ON agent_jobs(actor, id);
+"""),
 )
-ID_TABLES = frozenset(('users','records','audit','documents','approvals','messages','workflow_runs','agent_profiles','agent_runs','conversations','conversation_turns','agent_tasks'))
+ID_TABLES = frozenset(('users','records','audit','documents','approvals','messages','workflow_runs','agent_profiles','agent_runs','conversations','conversation_turns','agent_tasks','agent_jobs'))
 
 class Row(dict):
     def __getitem__(self, key):

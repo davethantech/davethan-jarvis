@@ -72,6 +72,7 @@ jobs:
           PGHOST: 127.0.0.1
           PGUSER: jarvis_test
           PGPASSWORD: disposable_ci_only
+          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           bash -n deploy/staging-release.sh
           bash -n deploy/staging-db.sh
@@ -81,13 +82,27 @@ jobs:
           for db in alpha beta; do
             psql -X -v ON_ERROR_STOP=1 -d "jarvis_staging_$db" -c 'CREATE EXTENSION vector'
           done
+          export JARVIS_ALPHA_FIXTURE_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          export JARVIS_BETA_FIXTURE_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          psql -X -v ON_ERROR_STOP=1 -d jarvis_test \
+            -v alpha="$JARVIS_ALPHA_FIXTURE_SECRET" -v beta="$JARVIS_BETA_FIXTURE_SECRET" <<'SQL'
+          CREATE ROLE jarvis_alpha LOGIN PASSWORD :'alpha';
+          CREATE ROLE jarvis_beta LOGIN PASSWORD :'beta';
+          ALTER DATABASE jarvis_staging_alpha OWNER TO jarvis_alpha;
+          ALTER DATABASE jarvis_staging_beta OWNER TO jarvis_beta;
+          REVOKE CONNECT ON DATABASE jarvis_staging_alpha FROM PUBLIC;
+          REVOKE CONNECT ON DATABASE jarvis_staging_beta FROM PUBLIC;
+          SQL
           python tests/staging-isolation.py
-          export PGSERVICEFILE="$RUNNER_TEMP/jarvis-postgres-services"
+          docker cp deploy/staging-db.sh "$PG_CONTAINER:/tmp/staging-db.sh"
+          docker exec -i -e PGHOST -e PGUSER -e PGPASSWORD -e JARVIS_STAGING_CONFIRM "$PG_CONTAINER" bash -se <<'SH'
+          export PGSERVICEFILE=/tmp/jarvis-postgres-services
           printf '[alpha]\ndbname=jarvis_staging_alpha\n[restore]\ndbname=jarvis_staging_restore_alpha\n' > "$PGSERVICEFILE"
-          PGSERVICE=alpha bash deploy/staging-db.sh backup "$RUNNER_TEMP/alpha.dump"
-          PGSERVICE=restore bash deploy/staging-db.sh restore "$RUNNER_TEMP/alpha.dump"
-          test "$(PGSERVICE=restore psql -X -At -c "SELECT title FROM documents")" = 'Alpha Orchid'
-          test "$(PGSERVICE=restore psql -X -At -c "SELECT '[1,2]'::vector")" = '[1,2]'
+          PGSERVICE=alpha bash /tmp/staging-db.sh backup /tmp/alpha.dump
+          PGSERVICE=restore bash /tmp/staging-db.sh restore /tmp/alpha.dump
+          SH
+          test "$(psql -X -At -d jarvis_staging_restore_alpha -c "SELECT title FROM documents")" = 'Alpha Orchid'
+          test "$(psql -X -At -d jarvis_staging_restore_alpha -c "SELECT '[1,2]'::vector")" = '[1,2]'
 
   n8n-health:
     runs-on: ubuntu-latest
