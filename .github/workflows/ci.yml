@@ -51,3 +51,32 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -c "import os, psycopg; c=psycopg.connect(os.environ['JARVIS_TEST_POSTGRES_URL'],autocommit=True); c.execute('CREATE EXTENSION IF NOT EXISTS vector'); c.close()"
       - run: python -m pytest -q tests/test_postgres.py
+
+  n8n-health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Import and execute the local health workflow
+        env:
+          JARVIS_DB: ${{ runner.temp }}/jarvis-health.db
+        run: |
+          python -m uvicorn app:app --host 127.0.0.1 --port 8000 &
+          jarvis_pid=$!
+          trap 'kill "$jarvis_pid"' EXIT
+          curl --fail --silent --show-error --retry 10 --retry-connrefused \
+            http://127.0.0.1:8000/api/health
+          docker run --rm --network host --entrypoint /bin/sh \
+            -e N8N_DIAGNOSTICS_ENABLED=false -e N8N_VERSION_NOTIFICATIONS_ENABLED=false \
+            -v "$PWD/workflows/manual-health-check.json:/tmp/jarvis-workflow.json:ro" \
+            docker.n8n.io/n8nio/n8n:2.49.7 -ec '
+              n8n import:workflow --input=/tmp/jarvis-workflow.json
+              n8n execute --id=jarvisHealthSmoke
+            '
