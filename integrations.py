@@ -92,7 +92,6 @@ def install(m):
         if urlsplit(redirect).scheme!='https':raise HTTPException(503,'HTTPS callback required')
         state,nonce,verifier=[secrets.token_urlsafe(32) for _ in range(3)]
         with m.db() as c:
-            c.execute('CREATE TABLE IF NOT EXISTS oidc_states(state TEXT PRIMARY KEY,nonce TEXT,verifier TEXT,expires INTEGER)')
             c.execute('DELETE FROM oidc_states WHERE expires<?',(int(time.time()),))
             c.execute('INSERT INTO oidc_states VALUES(?,?,?,?)',(state,nonce,verifier,int(time.time())+300))
         challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
@@ -103,19 +102,23 @@ def install(m):
         enabled('JARVIS_GOOGLE_ENABLED'); client,secret,redirect,domain=config('GOOGLE_CLIENT_ID','GOOGLE_CLIENT_SECRET','GOOGLE_REDIRECT_URI','GOOGLE_ALLOWED_DOMAIN')
         if not state or state!=request.cookies.get('jarvis_oidc') or not code:raise HTTPException(400,'Invalid OAuth state')
         with m.db() as c:
-            c.execute('CREATE TABLE IF NOT EXISTS oidc_states(state TEXT PRIMARY KEY,nonce TEXT,verifier TEXT,expires INTEGER)')
-            row=c.execute('SELECT * FROM oidc_states WHERE state=? AND expires>?',(state,int(time.time()))).fetchone()
+            row = c.execute(
+                'DELETE FROM oidc_states WHERE state=? AND expires>? RETURNING nonce, verifier',
+                (state, int(time.time())),
+            ).fetchone()
             if not row:raise HTTPException(400,'Expired OAuth state')
-            if c.execute('DELETE FROM oidc_states WHERE state=?',(state,)).rowcount!=1:raise HTTPException(400,'Invalid OAuth state')
         try:
             resp=httpx.post('https://oauth2.googleapis.com/token',data={'client_id':client,'client_secret':secret,'code':code,'redirect_uri':redirect,'grant_type':'authorization_code','code_verifier':row['verifier']},timeout=15);resp.raise_for_status();claims=google_claims(resp.json()['id_token'],row['nonce'],client,domain)
         except Exception:raise HTTPException(401,'Google authentication failed')
         with m.db() as c:
             u=c.execute('SELECT * FROM users WHERE email=? AND active=1',(claims['email'].lower(),)).fetchone()
             if not u:raise HTTPException(403,'Account not provisioned')
-            c.execute('CREATE TABLE IF NOT EXISTS oidc_links(subject TEXT PRIMARY KEY,user_id INTEGER UNIQUE NOT NULL REFERENCES users(id))')
+            c.execute(
+                'INSERT INTO oidc_links(subject, user_id) VALUES(?, ?) ON CONFLICT DO NOTHING',
+                (claims['sub'], u['id']),
+            )
             link=c.execute('SELECT subject FROM oidc_links WHERE user_id=?',(u['id'],)).fetchone()
-            if link and link['subject']!=claims['sub']:raise HTTPException(403,'Identity mismatch')
-            if not link:c.execute('INSERT INTO oidc_links VALUES(?,?)',(claims['sub'],u['id']))
+            if not link or link['subject'] != claims['sub']:
+                raise HTTPException(403, 'Identity mismatch')
             token,csrf=secrets.token_urlsafe(32),secrets.token_urlsafe(32);c.execute('INSERT INTO sessions VALUES(?,?,?,?)',(m.digest(token),u['id'],csrf,int(time.time())+3600));m.audit(c,u['id'],'login.google')
         r=RedirectResponse('/');r.delete_cookie('jarvis_oidc');r.set_cookie('jarvis_session',token,secure=True,httponly=True,samesite='strict',max_age=3600);return r
