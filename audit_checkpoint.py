@@ -42,20 +42,29 @@ def main():
     import app
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation', choices=['export', 'verify'])
-    parser.add_argument('checkpoint', type=Path)
+    parser.add_argument('operation', choices=['export', 'verify', 'rotate', 'key-ids'])
+    parser.add_argument('target', nargs='?')
     args = parser.parse_args()
+    if args.operation == 'key-ids':
+        for key_id in audit_integrity.keyring():
+            print(key_id)
+        return
+    if not args.target:
+        parser.error('A checkpoint path or replacement key ID is required')
     with app.db() as db:
+        if args.operation == 'rotate':
+            audit_integrity.rotate(db, args.target, app.now())
+            return
         if args.operation == 'export':
             checkpoint = capture(db)
         else:
-            with args.checkpoint.open(encoding='utf-8') as handle:
+            with Path(args.target).open(encoding='utf-8') as handle:
                 checkpoint = json.load(handle)
             if not verify_checkpoint(db, checkpoint):
                 parser.exit(1, 'Checkpoint mismatch or audit history rolled back.\n')
             print('Checkpoint verified.')
             return
-    write_checkpoint(args.checkpoint, checkpoint)
+    write_checkpoint(Path(args.target), checkpoint)
 
 
 if __name__ == '__main__':

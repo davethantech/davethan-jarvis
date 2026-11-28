@@ -1,4 +1,9 @@
 import base64
+from io import BytesIO
+from zipfile import ZipFile
+
+from pypdf import PdfWriter
+from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, NumberObject
 
 from test_app import clients
 
@@ -23,3 +28,30 @@ def test_file_import_is_atomic_and_private_by_default(clients):
     [source] = employee.get('/api/knowledge/ranked?q=orchid').json()
     assert 'café' in source['excerpt']
     assert employee.post('/api/knowledge/reindex', json={'ids': [1]}).status_code == 403
+
+
+def test_binary_document_import_is_bounded_and_private(clients):
+    admin, employee = clients
+    word = BytesIO()
+    with ZipFile(word, 'w') as archive:
+        archive.writestr('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Binary orchard</w:t></w:r></w:p></w:body></w:document>')
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=200, height=200)
+    name = NameObject
+    page[name('/Resources')] = DictionaryObject({
+        name('/Font'): DictionaryObject({name('/F1'): DictionaryObject({
+            name('/Type'): name('/Font'), name('/Subtype'): name('/Type1'), name('/BaseFont'): name('/Helvetica'),
+        })}),
+    })
+    stream = DecodedStreamObject()
+    stream.set_data(b'BT /F1 12 Tf 10 10 Td (Binary orchard) Tj ET')
+    page.replace_contents(stream)
+    pdf = BytesIO()
+    writer.write(pdf)
+    result = admin.post('/api/knowledge/import', json={'files': [
+        fixture('fixture.docx', word.getvalue()), fixture('fixture.pdf', pdf.getvalue()),
+    ]})
+    assert result.status_code == 200, result.text
+    assert len(admin.get('/api/knowledge/ranked?q=orchard').json()) == 2
+    assert employee.get('/api/knowledge/ranked?q=orchard').json() == []
+    assert admin.post('/api/knowledge/import', json={'files': [fixture('invalid.pdf', b'bad')]}).status_code == 422

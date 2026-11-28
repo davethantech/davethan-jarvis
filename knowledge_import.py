@@ -1,7 +1,10 @@
 """Bounded, transactional import of UTF-8 knowledge files."""
 import base64
 import binascii
-from pathlib import PurePosixPath
+import os
+from pathlib import Path, PurePosixPath
+import subprocess
+import sys
 from typing import Literal
 
 from fastapi import Depends, HTTPException
@@ -29,12 +32,24 @@ def decode(file):
     name = file.filename
     if '/' in name or '\\' in name or any(ord(c) < 32 for c in name):
         raise HTTPException(422, 'Use a filename without a path or control characters')
-    if PurePosixPath(name).suffix.lower() not in {'.txt', '.md', '.csv'}:
-        raise HTTPException(422, 'Only UTF-8 text, Markdown and CSV files are supported')
+    suffix = PurePosixPath(name).suffix.lower()
+    if suffix not in {'.txt', '.md', '.csv', '.pdf', '.docx'}:
+        raise HTTPException(422, 'Unsupported knowledge file type')
     try:
-        body = base64.b64decode(file.content_base64, validate=True).decode('utf-8-sig').strip()
+        raw = base64.b64decode(file.content_base64, validate=True)
+        if suffix in {'.pdf', '.docx'}:
+            process = subprocess.run(
+                [sys.executable, '-I', str(Path(__file__).with_name('document_extract.py')), suffix],
+                input=raw, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=6, check=True,
+                env={key: os.environ[key] for key in ('SystemRoot', 'WINDIR') if key in os.environ},
+            )
+            body = process.stdout.decode('utf-8')
+        else:
+            body = raw.decode('utf-8-sig').strip()
     except (binascii.Error, UnicodeDecodeError, ValueError):
         raise HTTPException(422, 'File is not valid base64-encoded UTF-8')
+    except (subprocess.SubprocessError, OSError):
+        raise HTTPException(422, 'Document could not be extracted within limits')
     if not body or len(body) > 30000 or '\x00' in body:
         raise HTTPException(422, 'File must contain 1 to 30000 text characters without null bytes')
     return name, body, file.visibility

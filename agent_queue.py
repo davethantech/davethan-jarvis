@@ -1,5 +1,8 @@
 """Durable queue for bounded, read-only agent tasks."""
+import json
+import logging
 import secrets
+import signal
 import time
 
 from fastapi import Depends, HTTPException
@@ -44,11 +47,15 @@ def claim(m, now):
 def finish(m, job, result, now):
     status = result['status']
     retry = status == 'provider_error' and job['attempts'] < ATTEMPTS
+    summary = json.dumps([
+        {'tool': step['tool'], 'result_size': len(step['result'])}
+        for step in result.get('results', [])
+    ]) if not retry else None
     with m.db() as db:
         changed = db.execute('''UPDATE agent_jobs SET status=?,available_at=?,lease_token=NULL,
-            lease_until=NULL,task_id=?,prompt=CASE WHEN ?=1 THEN prompt ELSE NULL END
+            lease_until=NULL,task_id=?,result=?,prompt=CASE WHEN ?=1 THEN prompt ELSE NULL END
             WHERE id=? AND lease_token=? AND status='running' ''',
-            ('queued' if retry else status, now + 30 if retry else now, result.get('id'),
+            ('queued' if retry else status, now + 30 if retry else now, result.get('id'), summary,
              int(retry), job['id'], job['lease_token'])).rowcount
         if changed:
             m.audit(db, job['actor'], 'agent.job_retry' if retry else 'agent.job_finished',
@@ -93,14 +100,38 @@ def install(m):
     @m.app.get('/api/agent-jobs/{job_id}')
     def poll(job_id: int, user=Depends(m.perm('manage'))):
         with m.db() as db:
-            row = db.execute('''SELECT id,profile_id,status,attempts,task_id FROM agent_jobs
+            row = db.execute('''SELECT id,profile_id,status,attempts,task_id,result FROM agent_jobs
                 WHERE id=? AND actor=?''', (job_id, user['id'])).fetchone()
         if not row:
             raise HTTPException(404, 'Agent job not found')
-        return dict(row)
+        return dict(row, result=json.loads(row['result']) if row['result'] else None)
+
+
+def supervise(m):
+    stopping = False
+
+    def stop(*args):
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    while not stopping:
+        try:
+            worked = run_one(m)
+        except HTTPException as error:
+            logging.warning('Agent worker configuration unavailable (HTTP %s)', error.status_code)
+            time.sleep(15)
+        else:
+            if not worked:
+                time.sleep(2)
 
 
 if __name__ == '__main__':
     import app
+    import sys
 
-    run_one(app)
+    if sys.argv[1:] == ['--supervise']:
+        supervise(app)
+    else:
+        run_one(app)

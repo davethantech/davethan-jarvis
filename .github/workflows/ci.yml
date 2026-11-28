@@ -150,6 +150,11 @@ jobs:
           ]))
           PY
           chmod 644 "$RUNNER_TEMP/n8n-fixtures.json"
+          mkdir "$RUNNER_TEMP/n8n-scheduled-workflows"
+          cp workflows/*.json "$RUNNER_TEMP/n8n-scheduled-workflows/"
+          # Speed up only the fixture copies to observe actual scheduled executions.
+          sed -i -E 's/"expression": "[^"]*"/"expression": "*\/5 * * * * *"/' \
+            "$RUNNER_TEMP/n8n-scheduled-workflows"/wf{01,15}-report.json
           python -m uvicorn app:app --host 127.0.0.1 --port 8000 &
           jarvis_pid=$!
           trap 'kill "$jarvis_pid"; rm -f "$RUNNER_TEMP/n8n-fixtures.json"' EXIT
@@ -158,18 +163,28 @@ jobs:
           docker run --rm --network host --entrypoint /bin/sh \
             -e N8N_DIAGNOSTICS_ENABLED=false -e N8N_VERSION_NOTIFICATIONS_ENABLED=false \
             -e N8N_LISTEN_ADDRESS=127.0.0.1 -e JARVIS_EVENT_SENDER_TOKEN \
-            -v "$PWD/workflows:/tmp/jarvis-workflows:ro" \
+            -v "$RUNNER_TEMP/n8n-scheduled-workflows:/tmp/jarvis-workflows:ro" \
             -v "$PWD/tests/n8n-observations.mjs:/tmp/n8n-observations.mjs:ro" \
             -v "$RUNNER_TEMP/n8n-fixtures.json:/tmp/n8n-fixtures.json:ro" \
             docker.n8n.io/n8nio/n8n:2.49.7 -ec '
               n8n import:credentials --input=/tmp/n8n-fixtures.json
               n8n import:workflow --separate --input=/tmp/jarvis-workflows
               n8n execute --id=jarvisHealthSmoke
-              n8n execute --id=jarvisWF01Report
-              n8n execute --id=jarvisWF15Report
+              n8n publish:workflow --id=jarvisWF01Report
+              n8n publish:workflow --id=jarvisWF15Report
               for workflow in WF02 WF03 WF04 WF05 WF06 WF07 WF08 WF09 WF10 WF11 WF12 WF13 WF14 WF16 WF17 WF18 WF19 WF20; do
                 n8n publish:workflow --id="jarvis${workflow}Event"
               done
               n8n start &
               node /tmp/n8n-observations.mjs
+              sleep 8
             '
+          python - <<'PY'
+          import os
+          import sqlite3
+
+          with sqlite3.connect(os.environ['JARVIS_DB']) as db:
+              rows = db.execute('SELECT workflow, count(*) FROM scheduled_reports GROUP BY workflow').fetchall()
+          assert sorted(rows) == [('WF01', 1), ('WF15', 1)], rows
+          print('Both n8n reports ran on a timer and produced exactly one run for their period.')
+          PY

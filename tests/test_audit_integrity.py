@@ -3,6 +3,7 @@ import secrets
 import pytest
 
 from audit_checkpoint import capture, verify_checkpoint, write_checkpoint
+import audit_integrity
 
 from test_app import clients, m
 
@@ -53,3 +54,22 @@ def test_independent_checkpoint_refuses_overwrite_and_detects_rollback(clients, 
                    (first['head_id'], first['head_mac']))
         assert capture(db) == first
         assert not verify_checkpoint(db, json.loads(path.read_text(encoding='utf-8')))
+
+
+def test_rotation_preserves_legacy_rows_and_checkpoints(clients, monkeypatch):
+    old, new = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    monkeypatch.setenv('JARVIS_AUDIT_HMAC_KEY', old)
+    with m.db() as db:
+        m.audit(db, None, 'fixture.old')
+        db.execute('UPDATE audit_signatures SET key_id=NULL')
+        checkpoint = capture(db)
+    monkeypatch.setenv('JARVIS_AUDIT_KEYRING_JSON', json.dumps([old, new]))
+    with m.db() as db:
+        audit_integrity.rotate(db, audit_integrity.key_id(new.encode()), m.now())
+        m.audit(db, None, 'fixture.new')
+        assert verify_checkpoint(db, checkpoint)
+        assert capture(db)['head_id'] == checkpoint['head_id'] + 2
+    monkeypatch.delenv('JARVIS_AUDIT_HMAC_KEY')
+    monkeypatch.setenv('JARVIS_AUDIT_KEYRING_JSON', json.dumps([new]))
+    with m.db() as db:
+        assert audit_integrity.verify(db)['status'] == 'mismatch'

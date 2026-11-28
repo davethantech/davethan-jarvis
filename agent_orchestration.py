@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from agent_tools import ToolCall, allowed_modules, profile_department, read_tool
 from integrations import config, enabled
+from provider_budget import reserve
 
 STEP_LIMIT = 4
 
@@ -84,6 +85,7 @@ def execute_task(m, pid, prompt, u):
     status = 'step_limit'
     for _ in range(STEP_LIMIT):
         try:
+            reserve(m)
             choice = select_tool(key, model, prompt, department, modules, context)
             if choice.tool == 'finish':
                 status = 'completed'
@@ -106,8 +108,8 @@ def execute_task(m, pid, prompt, u):
                            (len(results) + 1, m.now(), task))
             results.append({'tool': call.tool, 'result': result})
             context.append({'tool': call.tool, 'status': 'succeeded', 'result_size': len(result)})
-        except HTTPException:
-            status = 'tool_denied'
+        except HTTPException as error:
+            status = {429: 'budget_exhausted', 503: 'provider_error'}.get(error.status_code, 'tool_denied')
             break
         except (httpx.HTTPError, ValidationError, ValueError, KeyError, IndexError, TypeError):
             status = 'provider_error'

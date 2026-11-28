@@ -69,6 +69,10 @@ CREATE INDEX IF NOT EXISTS conversation_turns_parent ON conversation_turns(conve
     CREATE INDEX IF NOT EXISTS agent_jobs_dispatch ON agent_jobs(status, available_at, id);
     CREATE INDEX IF NOT EXISTS agent_jobs_actor ON agent_jobs(actor, id);
 """),
+    (9, """ALTER TABLE agent_jobs ADD COLUMN result TEXT;
+    CREATE TABLE provider_daily_budget(day TEXT PRIMARY KEY, calls INTEGER NOT NULL, micros BIGINT NOT NULL);
+    ALTER TABLE audit_signatures ADD COLUMN key_id TEXT;
+"""),
 )
 ID_TABLES = frozenset(('users','records','audit','documents','approvals','messages','workflow_runs','agent_profiles','agent_runs','conversations','conversation_turns','agent_tasks','agent_jobs'))
 
