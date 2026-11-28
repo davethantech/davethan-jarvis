@@ -19,9 +19,11 @@ def retrieve(m, prompt, user):
     return rank(prompt, docs)
 
 def install(m):
+    import vector_store
+    vector_store.install(m)
     @m.app.post('/api/intelligence/rag')
     def rag(b: Question, u=Depends(m.perm('chat'))):
-        docs = retrieve(m,b.prompt,u)
+        docs = vector_store.search(m,b.prompt) if os.getenv('JARVIS_VECTOR_ENABLED')=='1' else retrieve(m,b.prompt,u)
         sources = [{'id':d['id'],'title':d['title'],'excerpt':d['body'][:1200]} for d in docs]
         answer = '\n\n'.join(f"[{d['id']}] {d['excerpt']}" for d in sources) or 'No matching authorised documents.'
         mode = 'local extractive retrieval'
