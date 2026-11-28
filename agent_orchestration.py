@@ -68,7 +68,7 @@ def active_manager(m, db, user_id):
     return user
 
 
-def execute_task(m, pid, prompt, u):
+def execute_task(m, pid, prompt, u, on_start=None):
     enabled('JARVIS_AGENT_MODEL_ENABLED')
     enabled('JARVIS_AI_ENABLED')
     key, model = config('OPENAI_API_KEY', 'OPENAI_MODEL')
@@ -77,6 +77,8 @@ def execute_task(m, pid, prompt, u):
         now = m.now()
         task = db.execute('''INSERT INTO agent_tasks(profile_id,actor,status,steps,created,updated)
             VALUES(?,?,'running',0,?,?)''', (pid, u['id'], now, now)).lastrowid
+        if on_start:
+            on_start(db, task)
         m.audit(db, u['id'], 'agent.task_started', {'task_id': task, 'profile_id': pid})
     modules = allowed_modules(m, department, u)
     results = []
@@ -101,11 +103,13 @@ def execute_task(m, pid, prompt, u):
             seen.add(signature)
             with m.db() as db:
                 result = read_tool(m, db, department, active_manager(m, db, u['id']), call)
+                updated = db.execute("UPDATE agent_tasks SET steps=?,updated=? WHERE id=? AND status='running'",
+                                     (len(results) + 1, m.now(), task))
+                if updated.rowcount != 1:
+                    return {'id': task, 'status': 'interrupted', 'results': [], 'external_actions': False}
                 m.audit(db, u['id'], 'agent.task_tool', {
                     'task_id': task, 'profile_id': pid, 'tool': call.tool,
                 })
-                db.execute('UPDATE agent_tasks SET steps=?,updated=? WHERE id=?',
-                           (len(results) + 1, m.now(), task))
             output = {'tool': call.tool, 'result': result}
             if call.tool == 'record_summary':
                 output['module'] = call.argument
@@ -123,7 +127,10 @@ def execute_task(m, pid, prompt, u):
         except HTTPException:
             status = 'tool_denied'
             results.clear()
-        db.execute('UPDATE agent_tasks SET status=?,updated=? WHERE id=?', (status, m.now(), task))
+        updated = db.execute("UPDATE agent_tasks SET status=?,updated=? WHERE id=? AND status='running'",
+                             (status, m.now(), task))
+        if updated.rowcount != 1:
+            return {'id': task, 'status': 'interrupted', 'results': [], 'external_actions': False}
         m.audit(db, u['id'], 'agent.task_finished', {
             'task_id': task, 'profile_id': pid, 'status': status, 'steps': len(context),
         })

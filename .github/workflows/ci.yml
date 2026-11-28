@@ -127,7 +127,8 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -d jarvis_staging_native -c 'CREATE EXTENSION vector'
           bash tests/native-staging.sh
           PYTHONPATH=. python tests/ocr-staging.py
-          sudo env PYTHONPATH="$PWD" JARVIS_REQUIRE_PARSER_SANDBOX=1 "$(command -v python)" tests/ocr-staging.py
+          sudo env PYTHONPATH=/opt/jarvis-staging/current JARVIS_REQUIRE_PARSER_SANDBOX=1 \
+            /opt/jarvis-staging/current/.venv/bin/python tests/ocr-staging.py
 
   dependency-audit:
     runs-on: ubuntu-24.04

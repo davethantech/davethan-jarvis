@@ -31,19 +31,29 @@ def claim(m, now):
         lock = writer_lock(db)
         expired = db.execute('''UPDATE agent_jobs SET status='interrupted',prompt=NULL,
             lease_token=NULL,lease_until=NULL WHERE status='running' AND lease_until<=?
-            AND attempts>=? RETURNING id,actor''', (now, ATTEMPTS)).fetchall()
+            AND attempts>=? RETURNING id,actor,task_id''', (now, ATTEMPTS)).fetchall()
         for row in expired:
+            interrupt_task(m, db, row['task_id'])
             m.audit(db, row['actor'], 'agent.job_interrupted', {'job_id': row['id']})
-        waiter = db.execute('''SELECT id,actor,profile_id,prompt,attempts FROM agent_jobs
+        waiter = db.execute('''SELECT id,actor,profile_id,prompt,attempts,task_id,status FROM agent_jobs
             WHERE attempts<? AND ((status='queued' AND available_at<=?)
                 OR (status='running' AND lease_until<=?))
             ORDER BY id LIMIT 1''' + (lock + ' SKIP LOCKED' if lock else ''),
             (ATTEMPTS, now, now)).fetchone()
         if not waiter:
             return None
+        if waiter['status'] == 'running':
+            interrupt_task(m, db, waiter['task_id'])
+            m.audit(db, waiter['actor'], 'agent.job_recovered', {'job_id': waiter['id']})
         db.execute('''UPDATE agent_jobs SET status='running',attempts=attempts+1,
-            lease_token=?,lease_until=? WHERE id=?''', (token, now + LEASE_SECONDS, waiter['id']))
+            lease_token=?,lease_until=?,task_id=NULL WHERE id=?''', (token, now + LEASE_SECONDS, waiter['id']))
         return dict(waiter, lease_token=token, attempts=waiter['attempts'] + 1)
+
+
+def interrupt_task(m, db, task):
+    if task:
+        db.execute("UPDATE agent_tasks SET status='interrupted',updated=? WHERE id=? AND status='running'",
+                   (m.now(), task))
 
 
 def finish(m, job, result, now):
@@ -112,7 +122,13 @@ def run_one(m):
     try:
         with m.db() as db:
             user = active_manager(m, db, job['actor'])
-        result = execute_task(m, job['profile_id'], job['prompt'], user)
+        def associate(db, task):
+            attached = db.execute("""UPDATE agent_jobs SET task_id=? WHERE id=? AND status='running'
+                AND lease_token=?""", (task, job['id'], job['lease_token']))
+            if attached.rowcount != 1:
+                raise HTTPException(409, 'Agent lease is no longer current')
+
+        result = execute_task(m, job['profile_id'], job['prompt'], user, associate)
     except HTTPException as error:
         result = {'status': 'provider_error' if error.status_code == 503 else 'tool_denied'}
     finish(m, job, result, int(time.time()))

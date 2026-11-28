@@ -69,6 +69,9 @@ def main():
             assert all(row['status'] == 'completed' and row['prompt'] is None for row in rows)
             assert len({row['task_id'] for row in rows}) == 80
             assert sum(row['attempts'] for row in rows) == 81
+            statuses = {row['status']: row['n'] for row in db.execute(
+                'SELECT status, count(*) n FROM agent_tasks GROUP BY status')}
+            assert statuses == {'completed': 80, 'interrupted': 1}
         print(json.dumps({'worker_jobs': 80, 'recovered_jobs': 1, 'seconds': round(time.perf_counter() - started, 2)}))
 
 

@@ -3,6 +3,7 @@ from io import BytesIO
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 from pypdf import PdfWriter
@@ -58,7 +59,12 @@ def main():
         raster = (folder / 'image.png').read_bytes()
         if os.getenv('JARVIS_REQUIRE_PARSER_SANDBOX') == '1':
             # Preserve the sandbox diagnostic for this synthetic CI fixture.
-            result = subprocess.run(parser_command('.png', True), input=raster,
+            sandbox = parser_command('.png', True)
+            subsystem = sandbox[:sandbox.index('--') + 1]
+            subprocess.run(subsystem + [sys.executable, '-I', '-c',
+                                        'import os,sys; assert not os.path.exists(sys.argv[1])',
+                                        str(Path(__file__).resolve())], timeout=10, check=True, env={})
+            result = subprocess.run(sandbox, input=raster,
                                     stdout=subprocess.PIPE, timeout=20, check=True, env={})
             assert b'ORCHARD' in result.stdout
         assert 'ORCHARD' in parse_binary(raster, '.png', True)

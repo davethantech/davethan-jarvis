@@ -1,6 +1,6 @@
 # Persistent vector retrieval (development)
 
-The administrator import endpoint accepts bounded text, PDF, DOCX and ODT batches. Enable `JARVIS_DOCUMENT_OCR_ENABLED=1` for scanned PDFs up to five pages and PNG files on Linux. Install Bubblewrap, Poppler and English Tesseract and set `JARVIS_REQUIRE_PARSER_SANDBOX=1` for filesystem/network namespaces. Expose only releases and runtime libraries to the parser. Verify namespace access under the actual staging service identity before enabling binary ingestion. Invalid, oversized or unsupported files reject the whole batch.
+The administrator import endpoint accepts bounded text, PDF, DOCX and ODT batches. Enable `JARVIS_DOCUMENT_OCR_ENABLED=1` for scanned PDFs up to five pages and PNG files on Linux. Install Bubblewrap, Poppler and English Tesseract and set `JARVIS_REQUIRE_PARSER_SANDBOX=1` for filesystem/network namespaces. The parser receives a read-only executable, parser script and runtime libraries, with private temporary storage. Install the app under the staging release path outside protected home directories. Verify namespace access under the actual staging service identity before enabling binary ingestion. Invalid, oversized or unsupported files reject the whole batch.
 
 Supply an `Idempotency-Key` header to resume an import or reindex batch. Import retries return the original document IDs. Reindex retries skip successfully recorded items. A crash between replacing vectors and recording progress may repeat the same embedding call. Use a new key when intentionally reindexing updated content.
 

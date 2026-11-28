@@ -37,13 +37,13 @@ def parser_command(suffix, ocr):
         return command
     if sys.platform != 'linux' or not Path('/usr/bin/bwrap').is_file():
         raise HTTPException(503, 'Document parser isolation is unavailable')
-    roots = dict.fromkeys(['/usr', str(script.parent), str(Path(sys.base_prefix).absolute())])
+    roots = dict.fromkeys(['/usr', str(Path(sys.base_prefix).absolute()), str(Path(sys.prefix).absolute())])
     sandbox = ['/usr/bin/bwrap', '--unshare-all', '--die-with-parent', '--proc', '/proc', '--dev', '/dev',
                '--tmpfs', '/tmp', '--ro-bind-try', '/lib', '/lib', '--ro-bind-try', '/lib64', '/lib64',
                '--ro-bind-try', '/etc/fonts', '/etc/fonts']
     for directory in roots:
         sandbox.extend(['--ro-bind', directory, directory])
-    return sandbox + ['--chdir', '/tmp', '--'] + command
+    return sandbox + ['--ro-bind', str(script), str(script), '--chdir', '/tmp', '--'] + command
 
 
 def parse_binary(raw, suffix, ocr):
