@@ -11,8 +11,14 @@ class Turn(BaseModel):
     prompt:str=Field(min_length=1,max_length=4000)
 
 def install(m):
-    def owned(c,cid,u):
-        row=c.execute('SELECT * FROM conversations WHERE id=? AND owner=?',(cid,u['id'])).fetchone()
+    def owned(c, cid, u, *, writing=False):
+        sql = 'SELECT * FROM conversations WHERE id=? AND owner=?'
+        if writing:
+            if getattr(c, 'dialect', '') == 'postgresql':
+                sql += ' FOR UPDATE'
+            else:
+                c.execute('BEGIN IMMEDIATE')
+        row = c.execute(sql, (cid, u['id'])).fetchone()
         if not row: raise HTTPException(404,'Conversation not found')
         return row
 
@@ -46,7 +52,7 @@ def install(m):
     @m.app.post('/api/conversations/{cid}/turns')
     def turn(cid:int,b:Turn,u=Depends(m.perm('chat'))):
         with m.db() as c:
-            owned(c,cid,u)
+            owned(c, cid, u, writing=True)
             prior=c.execute('SELECT prompt FROM conversation_turns WHERE conversation_id=? ORDER BY id DESC LIMIT 3',(cid,)).fetchall()
             query=b.prompt+' '+ ' '.join(r['prompt'] for r in prior)
             docs=[dict(r) for r in c.execute('SELECT * FROM documents WHERE visibility=? OR ?=1 ORDER BY id DESC LIMIT 500',('staff',int(u['role']=='admin')))]
@@ -60,7 +66,7 @@ def install(m):
     @m.app.delete('/api/conversations/{cid}')
     def remove(cid:int,u=Depends(m.perm('chat'))):
         with m.db() as c:
-            owned(c,cid,u)
+            owned(c, cid, u, writing=True)
             c.execute('DELETE FROM conversations WHERE id=? AND owner=?',(cid,u['id']))
             m.audit(c,u['id'],'conversation.deleted',{'id':cid})
         return {'deleted':True}

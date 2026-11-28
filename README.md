@@ -22,6 +22,12 @@ Choose unique passwords of at least 14 characters when prompted. Browse to http:
 
 `pytest -q` uses temporary SQLite databases and does not call external services. `node --check static/app.js` validates JS syntax. Tests executed in the creation environment, not a fresh installation of the pinned requirements. Dependency versions need a separate security and compatibility audit.
 
+## Persistence and conversations
+
+See [Persistence](docs/PERSISTENCE.md) for PostgreSQL setup and [Vector retrieval](docs/VECTOR.md) for pgvector indexing and opt-in embedding configuration. CI provisions a disposable PostgreSQL 16 instance with pgvector. Its route test uses fixture embeddings and exercises sign-in, document indexing, retrieval, and conversation history.
+
+Open **Conversations** in the dashboard to create, reopen, or delete a private thread. Each new turn uses the current prompt and up to three prior prompts for local document retrieval. The **Assistant** page retains its single-turn chat and browser voice controls.
+
 ## Optional hosted AI
 
 Disabled by default. Set `JARVIS_AI_ENABLED=1`, `OPENAI_API_KEY`, and `OPENAI_MODEL` only in an isolated environment with an authorised API project and spending limits. User prompts are sent to the provider; company documents are not. No model tool access. Live API calls have not been tested. Local mode performs keyword retrieval with document visibility filters, not semantic RAG. Do not enter confidential data. The provider adapter is not a production quota system.
