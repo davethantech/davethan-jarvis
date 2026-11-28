@@ -38,7 +38,14 @@ for (const [workflow, observation] of Object.entries(fixtures)) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(event),
     };
-    const rejected = await fetch(url, request);
+    // The readiness endpoint can become healthy before published webhooks register.
+    let rejected;
+    for (let attempt = 0; attempt < 30; attempt++) {
+        rejected = await fetch(url, { ...request, signal: AbortSignal.timeout(10000) });
+        if (rejected.status !== 404) break;
+        await rejected.body?.cancel();
+        await setTimeout(1000);
+    }
     assert.ok([401, 403].includes(rejected.status), workflow + ' rejected unauthenticated delivery');
     request.headers.Authorization = 'Bearer ' + process.env.JARVIS_EVENT_SENDER_TOKEN;
     const sent = await fetch(url, request);
