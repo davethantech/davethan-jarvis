@@ -32,10 +32,11 @@ case ${1:-} in
         [[ ! -e $release ]]
         install -d -m 0755 "$release"
         git -C "$source" -c safe.directory="$source" archive "$sha" | tar -x -C "$release"
-        python3 -m venv "$release/.venv"
+        interpreter=${JARVIS_STAGING_PYTHON:-/usr/bin/python3.12}
+        [[ $interpreter == /* && -x $interpreter ]]
+        "$interpreter" -c 'import sys; raise SystemExit(sys.version_info[:2] != (3, 12))'
+        "$interpreter" -m venv "$release/.venv"
         "$release/.venv/bin/python" -m pip install -r "$release/requirements.txt"
-        install -m 0644 "$release/deploy/$unit" "/etc/systemd/system/$unit"
-        systemctl daemon-reload
         ;;
     rollback)
         [[ $# -eq 2 && $2 =~ ^[0-9a-f]{40}$ ]]
@@ -55,6 +56,8 @@ case ${1:-} in
         ;;
 esac
 
+install -m 0644 "$release/deploy/$unit" "/etc/systemd/system/$unit"
+systemctl daemon-reload
 switch_to "$release"
 if ! systemctl restart "$unit" ||
    ! curl --silent --show-error --fail --retry 12 --retry-connrefused --retry-delay 1 \

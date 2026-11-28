@@ -19,11 +19,14 @@ sudo nginx -t
 sudo systemctl restart nginx
 
 previous=$(git rev-parse HEAD)
-sudo env JARVIS_STAGING_CONFIRM=isolated bash deploy/staging-release.sh install "$PWD" "$previous"
+python_path=$(command -v python)
+sudo env JARVIS_STAGING_CONFIRM=isolated JARVIS_STAGING_PYTHON="$python_path" \
+    bash deploy/staging-release.sh install "$PWD" "$previous"
 tree=$(git rev-parse HEAD^{tree})
 next=$(printf 'Synthetic staging release\n' | git -c user.name='CI fixture' \
     -c user.email='fixture@test.invalid' commit-tree "$tree" -p "$previous")
-sudo env JARVIS_STAGING_CONFIRM=isolated bash deploy/staging-release.sh install "$PWD" "$next"
+sudo env JARVIS_STAGING_CONFIRM=isolated JARVIS_STAGING_PYTHON="$python_path" \
+    bash deploy/staging-release.sh install "$PWD" "$next"
 sudo env JARVIS_STAGING_CONFIRM=isolated bash deploy/staging-release.sh rollback "$previous"
 [[ $(readlink /opt/jarvis-staging/current) == "/opt/jarvis-staging/releases/$previous" ]]
 
