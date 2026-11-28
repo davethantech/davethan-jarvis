@@ -96,6 +96,7 @@ async function agentProfilesPage(pageContent) {
     create.querySelector('button').textContent = 'Create profile';
     const department = el('select');
     department.name = 'department';
+    department.setAttribute('aria-label', 'department');
     for (const name of ['operations', 'sales', 'support', 'projects', 'finance', 'hr', 'executive', 'devops', 'knowledge']) {
         department.append(el('option', name));
     }
