@@ -1,5 +1,5 @@
 """Isolated Davethan Jarvis pilot. No production writes or automatic external actions."""
-import os, sqlite3, secrets, hashlib, hmac, json, time, urllib.request, urllib.error
+import os, secrets, hashlib, hmac, json, time, urllib.request, urllib.error
 from contextlib import contextmanager, asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, Depends, HTTPException, Request, Response
@@ -16,32 +16,24 @@ ph=PasswordHasher()
 async def lifespan(app):
     init()
     yield
-app=FastAPI(lifespan=lifespan,title='Davethan Jarvis isolated pilot',version='0.3.0',docs_url=None,redoc_url=None,openapi_url=None)
+app=FastAPI(lifespan=lifespan,title='Davethan Jarvis isolated pilot',version='0.4.0-dev',docs_url=None,redoc_url=None,openapi_url=None)
 ROLES={'admin':{'read','audit','manage','approve','knowledge','chat'},'leadership':{'read','audit','approve','chat'},'employee':{'read','chat'}}
 KINDS={'applications','repositories','incidents','workflows','sales','projects','support','finance','hr','subscriptions'}
 # Restrict confidential modules to administrators in this pilot.
 RESTRICTED={'sales','finance','hr','support'}
+from persistence import connect, migrate
 @contextmanager
 def db():
-    c=sqlite3.connect(DB, timeout=10); c.row_factory=sqlite3.Row
-    c.execute('PRAGMA foreign_keys=ON')
-    try:
-        with c: yield c
-    finally: c.close()
+    with connect(DB) as c:
+        yield c
 def now(): return datetime.now(timezone.utc).isoformat()
 def digest(v): return hashlib.sha256(v.encode()).hexdigest()
 def audit(c,actor,event,details=None):
     c.execute('INSERT INTO audit(actor,event,details,created) VALUES(?,?,?,?)',(actor,event,json.dumps(details or {},sort_keys=True),now()))
 def init():
     with db() as c:
-        c.executescript('''CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE NOT NULL,password TEXT NOT NULL,role TEXT NOT NULL,active INTEGER DEFAULT 1);
-CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER REFERENCES users(id),csrf TEXT NOT NULL,expires INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS records(id INTEGER PRIMARY KEY,kind TEXT NOT NULL,name TEXT NOT NULL,status TEXT NOT NULL,notes TEXT NOT NULL,created TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,actor INTEGER,event TEXT,details TEXT,created TEXT);
-CREATE TABLE IF NOT EXISTS documents(id INTEGER PRIMARY KEY,title TEXT,body TEXT,visibility TEXT,created TEXT);
-CREATE TABLE IF NOT EXISTS approvals(id INTEGER PRIMARY KEY,actor INTEGER,action TEXT,payload TEXT,payload_hash TEXT,status TEXT,reviewer INTEGER,created TEXT);
-CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,user_id INTEGER,prompt TEXT,answer TEXT,created TEXT);
-CREATE TABLE IF NOT EXISTS attempts(key TEXT PRIMARY KEY,count INTEGER,until INTEGER);''')
+        migrate(c)
+
 def bootstrap(email,password,role='admin'):
     if role not in ROLES or len(password)<14: raise ValueError('Known role and password >=14 characters required')
     init()
@@ -82,7 +74,7 @@ def login(body:Login,request:Request,response:Response):
     with db() as c:
         a=c.execute('SELECT * FROM attempts WHERE key=?',(key,)).fetchone()
         if a and a['until']>t and a['count']>=5: raise HTTPException(429,'Retry later')
-        c.execute('INSERT INTO attempts VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN until>? THEN count+1 ELSE 1 END,until=CASE WHEN until>? THEN until ELSE ? END',(key,1,t+300,t,t,t+300))
+        c.execute('INSERT INTO attempts VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN attempts.until>? THEN attempts.count+1 ELSE 1 END,until=CASE WHEN attempts.until>? THEN attempts.until ELSE ? END',(key,1,t+300,t,t,t+300))
         u=c.execute('SELECT * FROM users WHERE email=? AND active=1',(email,)).fetchone()
         try: valid=bool(u and ph.verify(u['password'],body.password))
         except (VerificationError,InvalidHashError): valid=False
@@ -207,6 +199,8 @@ import sys
 enterprise.install(sys.modules[__name__])
 import integrations
 integrations.install(sys.modules[__name__])
+import intelligence
+intelligence.install(sys.modules[__name__])
 if __name__=='__main__':
     import argparse,getpass
     p=argparse.ArgumentParser();p.add_argument('email');p.add_argument('--role',default='admin');a=p.parse_args();bootstrap(a.email,getpass.getpass('New password (14+ characters): '),a.role)

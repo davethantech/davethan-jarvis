@@ -34,8 +34,8 @@ class VoiceText(BaseModel):
 def install(m):
     app=m.app
     def tables(c):
-        c.execute('CREATE TABLE IF NOT EXISTS workflow_runs(id INTEGER PRIMARY KEY, workflow TEXT, actor INTEGER, result TEXT, created TEXT)')
-        c.execute('CREATE TABLE IF NOT EXISTS agent_profiles(id INTEGER PRIMARY KEY, name TEXT, department TEXT, created TEXT)')
+        # Created by versioned migrations at startup.
+        pass
     @app.patch('/api/records/{kind}/{id}')
     def update(kind:str,id:int,b:Update,u=Depends(m.perm('manage'))):
         if kind not in m.KINDS: raise HTTPException(404,'Unknown module')
