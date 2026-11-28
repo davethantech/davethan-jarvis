@@ -234,6 +234,8 @@ import integrations
 integrations.install(sys.modules[__name__])
 import intelligence
 intelligence.install(sys.modules[__name__])
+import access_admin
+access_admin.install(sys.modules[__name__])
 if __name__=='__main__':
     import argparse,getpass
     p=argparse.ArgumentParser();p.add_argument('email');p.add_argument('--role',default='admin');a=p.parse_args();bootstrap(a.email,getpass.getpass('New password (14+ characters): '),a.role)
