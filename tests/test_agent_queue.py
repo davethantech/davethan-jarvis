@@ -16,13 +16,23 @@ def test_queue_recovers_expired_lease_and_fences_stale_worker(clients, monkeypat
     resumed = agent_queue.claim(m, now + agent_queue.LEASE_SECONDS)
     assert resumed['id'] == first['id'] and resumed['attempts'] == 2
     assert not agent_queue.finish(m, first, {'status': 'completed'}, now + 200)
+    doc = admin.post('/api/documents', json={'title': 'Fixture', 'body': 'private fixture'}).json()['id']
     assert agent_queue.finish(m, resumed, {'status': 'completed', 'results': [
-        {'tool': 'knowledge_lookup', 'result': [{'text': 'private fixture'}]},
+        {'tool': 'knowledge_lookup', 'result': [{'id': doc, 'title': 'Fixture', 'excerpt': 'private fixture'}]},
+        {'tool': 'record_summary', 'module': 'applications', 'result': {'active': 2}},
     ]}, now + 200)
     path = f"/api/agent-jobs/{queued.json()['id']}"
     assert admin.get(path).json()['status'] == 'completed'
-    assert admin.get(path).json()['result'] == [{'tool': 'knowledge_lookup', 'result_size': 1}]
-    assert 'private fixture' not in admin.get(path).text
+    assert admin.get(path).json()['result'] == [
+        {'tool': 'knowledge_lookup', 'result_size': 1, 'sources': [
+            {'id': doc, 'title': 'Fixture', 'excerpt': 'private fixture'},
+        ]},
+        {'tool': 'record_summary', 'result_size': 1, 'module': 'applications', 'counts': {'active': 2}},
+    ]
+    with m.db() as db:
+        db.execute("UPDATE documents SET visibility='admin' WHERE id=?", (doc,))
+        assert 'private fixture' not in db.execute('SELECT result FROM agent_jobs').fetchone()['result']
+    assert admin.get(path).json()['result'][0]['sources'] == []
     with m.db() as db:
         assert db.execute('SELECT prompt FROM agent_jobs').fetchone()['prompt'] is None
 

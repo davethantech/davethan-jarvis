@@ -8,7 +8,7 @@ import time
 from fastapi import Depends, HTTPException
 
 from agent_orchestration import TaskRequest, active_manager, execute_task
-from agent_tools import profile_department
+from agent_tools import allowed_modules, profile_department
 from integrations import config, enabled
 
 ATTEMPTS = 2
@@ -47,10 +47,7 @@ def claim(m, now):
 def finish(m, job, result, now):
     status = result['status']
     retry = status == 'provider_error' and job['attempts'] < ATTEMPTS
-    summary = json.dumps([
-        {'tool': step['tool'], 'result_size': len(step['result'])}
-        for step in result.get('results', [])
-    ]) if not retry else None
+    summary = json.dumps(archive_results(m, result.get('results', []))) if not retry else None
     with m.db() as db:
         changed = db.execute('''UPDATE agent_jobs SET status=?,available_at=?,lease_token=NULL,
             lease_until=NULL,task_id=?,result=?,prompt=CASE WHEN ?=1 THEN prompt ELSE NULL END
@@ -61,6 +58,46 @@ def finish(m, job, result, now):
             m.audit(db, job['actor'], 'agent.job_retry' if retry else 'agent.job_finished',
                     {'job_id': job['id'], 'status': status, 'attempts': job['attempts']})
         return bool(changed)
+
+
+def source_digest(m, title, excerpt):
+    return m.digest(json.dumps([title, excerpt], ensure_ascii=False))
+
+
+def archive_results(m, results):
+    output = []
+    for step in results:
+        tool, result = step['tool'], step['result']
+        saved = {'tool': tool, 'result_size': len(result)}
+        if tool == 'record_summary' and 'module' in step:
+            saved.update(module=step['module'], counts=result)
+        if tool == 'knowledge_lookup':
+            saved['sources'] = [
+                {'id': row['id'], 'digest': source_digest(m, row['title'], row['excerpt'])}
+                for row in result
+            ]
+        output.append(saved)
+    return output
+
+
+def read_results(m, db, job, user):
+    if not job['result']:
+        return None
+    steps = json.loads(job['result'])
+    modules = allowed_modules(m, profile_department(db, job['profile_id']), user)
+    output = []
+    for step in steps:
+        if step['tool'] == 'record_summary' and step.get('module') in modules:
+            output.append(step)
+        elif step['tool'] == 'knowledge_lookup':
+            visible = []
+            for source in step.get('sources', []):
+                row = db.execute("SELECT id,title,body FROM documents WHERE id=? AND visibility='staff'",
+                                 (source['id'],)).fetchone()
+                if row and source_digest(m, row['title'], row['body'][:1200]) == source['digest']:
+                    visible.append({'id': row['id'], 'title': row['title'], 'excerpt': row['body'][:1200]})
+            output.append({'tool': 'knowledge_lookup', 'result_size': len(visible), 'sources': visible})
+    return output
 
 
 def run_one(m):
@@ -102,9 +139,9 @@ def install(m):
         with m.db() as db:
             row = db.execute('''SELECT id,profile_id,status,attempts,task_id,result FROM agent_jobs
                 WHERE id=? AND actor=?''', (job_id, user['id'])).fetchone()
-        if not row:
-            raise HTTPException(404, 'Agent job not found')
-        return dict(row, result=json.loads(row['result']) if row['result'] else None)
+            if not row:
+                raise HTTPException(404, 'Agent job not found')
+            return dict(row, result=read_results(m, db, row, active_manager(m, db, user['id'])))
 
 
 def supervise(m):

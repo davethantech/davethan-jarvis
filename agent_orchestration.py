@@ -106,7 +106,10 @@ def execute_task(m, pid, prompt, u):
                 })
                 db.execute('UPDATE agent_tasks SET steps=?,updated=? WHERE id=?',
                            (len(results) + 1, m.now(), task))
-            results.append({'tool': call.tool, 'result': result})
+            output = {'tool': call.tool, 'result': result}
+            if call.tool == 'record_summary':
+                output['module'] = call.argument
+            results.append(output)
             context.append({'tool': call.tool, 'status': 'succeeded', 'result_size': len(result)})
         except HTTPException as error:
             status = {429: 'budget_exhausted', 503: 'provider_error'}.get(error.status_code, 'tool_denied')
