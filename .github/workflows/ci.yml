@@ -21,6 +21,7 @@ jobs:
           node-version: '22'
       - run: python -m pip install -r requirements.txt
       - run: python -m pytest -q
+      - run: PYTHONPATH=. python tests/worker-crash.py
       - run: node --check static/app.js
       - run: python -m json.tool workflows/manual-health-check.json > /dev/null
 
@@ -40,7 +41,7 @@ jobs:
       - run: python tests/browser-acceptance.py
 
   postgres:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
       postgres:
@@ -100,7 +101,9 @@ jobs:
           export PGSERVICEFILE=/tmp/jarvis-postgres-services
           printf '[alpha]\ndbname=jarvis_staging_alpha\n[restore]\ndbname=jarvis_staging_restore_alpha\n' > "$PGSERVICEFILE"
           PGSERVICE=alpha bash /tmp/staging-db.sh backup /tmp/alpha.dump
+          started=$(date +%s%N)
           PGSERVICE=restore bash /tmp/staging-db.sh restore /tmp/alpha.dump
+          echo "Disposable PostgreSQL restore: $(( ($(date +%s%N) - started) / 1000000 )) ms."
           SH
           test "$(psql -X -At -d jarvis_staging_restore_alpha -c "SELECT title FROM documents")" = 'Alpha Orchid'
           test "$(psql -X -At -d jarvis_staging_restore_alpha -c "SELECT '[1,2]'::vector")" = '[1,2]'
@@ -119,10 +122,26 @@ jobs:
           PGPASSWORD: disposable_ci_only
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq nginx python3-venv
+          sudo apt-get install -y -qq nginx python3-venv bubblewrap poppler-utils tesseract-ocr tesseract-ocr-eng
           createdb --maintenance-db=jarvis_test jarvis_staging_native
           psql -X -v ON_ERROR_STOP=1 -d jarvis_staging_native -c 'CREATE EXTENSION vector'
           bash tests/native-staging.sh
+          PYTHONPATH=. python tests/ocr-staging.py
+          sudo env PYTHONPATH="$PWD" JARVIS_REQUIRE_PARSER_SANDBOX=1 "$(command -v python)" tests/ocr-staging.py
+
+  dependency-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install pip-audit==2.10.1
+      - run: pip-audit -r requirements.txt
 
   n8n-health:
     runs-on: ubuntu-latest

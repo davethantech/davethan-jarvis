@@ -6,6 +6,7 @@ from fastapi import HTTPException
 
 from approved_actions import lock_suffix
 from notification_relay import deliver
+from runtime_health import health, heartbeat
 
 
 def enqueue(db, run_id):
@@ -52,13 +53,33 @@ def install(m):
                 'SELECT status,count(*) n FROM agent_jobs GROUP BY status')}
             overdue = db.execute("""SELECT count(*) FROM agent_jobs
                 WHERE status='running' AND lease_until<=?""", (int(time.time()),)).fetchone()[0]
-        return {'status': 'degraded' if overdue or deliveries.get('failed') else 'ok',
+            failed_runs = [row['run_id'] for row in db.execute('''SELECT run_id FROM workflow_deliveries
+                WHERE state='failed' ORDER BY run_id DESC LIMIT 20''')]
+        services = {
+            'agent': health(os.getenv('JARVIS_AGENT_STATUS_FILE'), 180)
+                     if os.getenv('JARVIS_AGENT_MODEL_ENABLED') == '1' else {'status': 'unconfigured'},
+            'delivery': health(os.getenv('JARVIS_DELIVERY_STATUS_FILE'), 180)
+                        if os.getenv('JARVIS_WORKFLOW_DELIVERY_ENABLED') == '1' else {'status': 'unconfigured'},
+            'archive': health(os.getenv('JARVIS_ARCHIVE_STATUS_FILE'), 7200),
+            'backup': health(os.getenv('JARVIS_BACKUP_STATUS_FILE'), 108000),
+            'recovery': health(os.getenv('JARVIS_RECOVERY_STATUS_FILE'), 604800),
+        }
+        stale = any(item['status'] not in {'ok', 'unconfigured'} for item in services.values())
+        return {'status': 'degraded' if overdue or deliveries.get('failed') or stale else 'ok',
+                'services': services,
+                'failed_delivery_runs': failed_runs,
                 'workflow_deliveries': deliveries, 'agent_jobs': agents, 'expired_agent_leases': overdue}
 
 
 if __name__ == '__main__':
     import app
 
-    for _ in range(20):
-        if not dispatch(app):
-            break
+    path = os.getenv('JARVIS_DELIVERY_STATUS_FILE') if os.getenv('JARVIS_WORKFLOW_DELIVERY_ENABLED') == '1' else None
+    try:
+        for _ in range(20):
+            if not dispatch(app):
+                break
+    except Exception:
+        heartbeat(path, 'failed')
+        raise
+    heartbeat(path, 'ok')

@@ -86,12 +86,17 @@ def exercise(origin, password):
         page.get_by_role('button', name='Run model-directed task').click()
         expect(page.get_by_role('alert')).to_have_text('Integration disabled')
         assert len(pending_agent_calls) == 1
+        page.get_by_role('button', name='Operations health', exact=True).click()
+        expect(page.get_by_text('Overall status: ok')).to_be_visible()
+        page.get_by_role('button', name='Refresh operations health').click()
+        expect(page.get_by_text('backup · unconfigured')).to_be_visible()
 
         page.get_by_role('button', name='Sign out').click()
         expect(page.get_by_role('button', name='Sign in')).to_be_visible()
         login(page, 'employee@test.invalid', password)
         expect(page.get_by_role('button', name='Agent profiles')).to_have_count(0)
         expect(page.get_by_role('button', name='Workflow history')).to_have_count(0)
+        expect(page.get_by_role('button', name='Operations health', exact=True)).to_have_count(0)
         browser.close()
 
 

@@ -1,6 +1,7 @@
 """Durable queue for bounded, read-only agent tasks."""
 import json
 import logging
+import os
 import secrets
 import signal
 import time
@@ -10,6 +11,7 @@ from fastapi import Depends, HTTPException
 from agent_orchestration import TaskRequest, active_manager, execute_task
 from agent_tools import allowed_modules, profile_department
 from integrations import config, enabled
+from runtime_health import heartbeat
 
 ATTEMPTS = 2
 LEASE_SECONDS = 180
@@ -154,9 +156,12 @@ def supervise(m):
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     while not stopping:
+        path = os.getenv('JARVIS_AGENT_STATUS_FILE') if os.getenv('JARVIS_AGENT_MODEL_ENABLED') == '1' else None
+        heartbeat(path, 'ok')
         try:
             worked = run_one(m)
         except HTTPException as error:
+            heartbeat(path, 'failed')
             logging.warning('Agent worker configuration unavailable (HTTP %s)', error.status_code)
             time.sleep(15)
         else:

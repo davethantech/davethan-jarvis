@@ -5,6 +5,20 @@ import pytest
 from test_app import clients
 
 
+def test_rate_limit_counts_authenticated_replays(clients, monkeypatch):
+    admin, _ = clients
+    token = secrets.token_urlsafe(32)
+    monkeypatch.setenv('JARVIS_OBSERVATION_WORKER_TOKEN', token)
+    monkeypatch.setenv('JARVIS_OBSERVATION_RATE_LIMIT', '2')
+    payload = {'workflow': 'WF03', 'event_id': 'fixture.rate', 'asset': 'Fixture', 'http_status': 200}
+    args = {'json': payload, 'headers': {'Authorization': f'Bearer {token}'}}
+    path = '/api/automation/observations'
+    assert admin.post(path, **args).status_code == 200
+    assert admin.post(path, **args).json()['status'] == 'already_processed'
+    denied = admin.post(path, **args)
+    assert denied.status_code == 429 and int(denied.headers['Retry-After']) > 0
+
+
 @pytest.mark.parametrize('workflow,fields,expected', [
     ('WF03', {'http_status': None}, 'attention_required'),
     ('WF03', {'http_status': 204}, 'recorded'),

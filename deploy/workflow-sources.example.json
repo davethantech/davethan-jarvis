@@ -1,0 +1,181 @@
+{
+  "WF02": {
+    "workflow": "WF02",
+    "name": "staging-wf02",
+    "url": "https://provider.example.invalid/events/wf02",
+    "host": "provider.example.invalid",
+    "token_credential": "JARVIS_SOURCE_WF02_TOKEN",
+    "items": "events",
+    "identity": "id",
+    "revision": "revision",
+    "asset": "asset",
+    "fields": {
+      "state": "attributes.state"
+    }
+  },
+  "WF08": {
+    "workflow": "WF08",
+    "name": "staging-wf08",
+    "url": "https://provider.example.invalid/events/wf08",
+    "host": "provider.example.invalid",
+    "token_credential": "JARVIS_SOURCE_WF08_TOKEN",
+    "items": "events",
+    "identity": "id",
+    "revision": "revision",
+    "asset": "asset",
+    "fields": {
+      "topic": "attributes.topic"
+    }
+  },
+  "WF09": {
+    "workflow": "WF09",
+    "name": "staging-wf09",
+    "url": "https://provider.example.invalid/events/wf09",
+    "host": "provider.example.invalid",
+    "token_credential": "JARVIS_SOURCE_WF09_TOKEN",
+    "items": "events",
+    "identity": "id",
+    "revision": "revision",
+    "asset": "asset",
+    "fields": {
+      "days_remaining": "attributes.days_remaining",
+      "completed": "attributes.completed"
+    }
+  },
+  "WF10": {
+    "workflow": "WF10",
+    "name": "staging-wf10",
+    "url": "https://provider.example.invalid/events/wf10",
+    "host": "provider.example.invalid",
+    "token_credential": "JARVIS_SOURCE_WF10_TOKEN",
+    "items": "events",
+    "identity": "id",
+    "revision": "revision",
+    "asset": "asset",
+    "fields": {}
+  },
+  "WF11": {
+    "workflow": "WF11",
+    "name": "staging-wf11",
+    "url": "https://provider.example.invalid/events/wf11",
+    "host": "provider.example.invalid",
+    "token_credential": "JARVIS_SOURCE_WF11_TOKEN",
+    "items": "events",
+    "identity": "id",
+    "revision": "revision",
+    "asset": "asset",
+    "fields": {
+      "impact": "attributes.impact",
+      "topic": "attributes.topic"
+    }
+  },
+  "WF12": {
+    "workflow": "WF12",
+    "name": "staging-wf12",
+    "url": "https://provider.example.invalid/events/wf12",
+    "host": "provider.example.invalid",
+    "token_credential": "JARVIS_SOURCE_WF12_TOKEN",
+    "items": "events",
+    "identity": "id",
+    "revision": "revision",
+    "asset": "asset",
+    "fields": {
+      "days_remaining": "attributes.days_remaining",
+      "completed": "attributes.completed"
+    }
+  },
+  "WF13": {
+    "workflow": "WF13",
+    "name": "staging-wf13",
+    "url": "https://provider.example.invalid/events/wf13",
+    "host": "provider.example.invalid",
+    "token_credential": "JARVIS_SOURCE_WF13_TOKEN",
+    "items": "events",
+    "identity": "id",
+    "revision": "revision",
+    "asset": "asset",
+    "fields": {
+      "outcome": "attributes.outcome"
+    }
+  },
+  "WF14": {
+    "workflow": "WF14",
+    "name": "staging-wf14",
+    "url": "https://provider.example.invalid/events/wf14",
+    "host": "provider.example.invalid",
+    "token_credential": "JARVIS_SOURCE_WF14_TOKEN",
+    "items": "events",
+    "identity": "id",
+    "revision": "revision",
+    "asset": "asset",
+    "fields": {
+      "days_remaining": "attributes.days_remaining",
+      "completed": "attributes.completed"
+    }
+  },
+  "WF16": {
+    "workflow": "WF16",
+    "name": "staging-wf16",
+    "url": "https://provider.example.invalid/events/wf16",
+    "host": "provider.example.invalid",
+    "token_credential": "JARVIS_SOURCE_WF16_TOKEN",
+    "items": "events",
+    "identity": "id",
+    "revision": "revision",
+    "asset": "asset",
+    "fields": {
+      "severity": "attributes.severity"
+    }
+  },
+  "WF17": {
+    "workflow": "WF17",
+    "name": "staging-wf17",
+    "url": "https://provider.example.invalid/events/wf17",
+    "host": "provider.example.invalid",
+    "token_credential": "JARVIS_SOURCE_WF17_TOKEN",
+    "items": "events",
+    "identity": "id",
+    "revision": "revision",
+    "asset": "asset",
+    "fields": {}
+  },
+  "WF18": {
+    "workflow": "WF18",
+    "name": "staging-wf18",
+    "url": "https://provider.example.invalid/events/wf18",
+    "host": "provider.example.invalid",
+    "token_credential": "JARVIS_SOURCE_WF18_TOKEN",
+    "items": "events",
+    "identity": "id",
+    "revision": "revision",
+    "asset": "asset",
+    "fields": {}
+  },
+  "WF19": {
+    "workflow": "WF19",
+    "name": "staging-wf19",
+    "url": "https://provider.example.invalid/events/wf19",
+    "host": "provider.example.invalid",
+    "token_credential": "JARVIS_SOURCE_WF19_TOKEN",
+    "items": "events",
+    "identity": "id",
+    "revision": "revision",
+    "asset": "asset",
+    "fields": {
+      "error_count": "attributes.error_count",
+      "window_minutes": "attributes.window_minutes"
+    }
+  },
+  "WF20": {
+    "workflow": "WF20",
+    "name": "staging-wf20",
+    "url": "https://provider.example.invalid/events/wf20",
+    "host": "provider.example.invalid",
+    "token_credential": "JARVIS_SOURCE_WF20_TOKEN",
+    "items": "events",
+    "identity": "id",
+    "revision": "revision",
+    "asset": "asset",
+    "fields": {}
+  }
+}

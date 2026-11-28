@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 ACTION = 'record.status.change'
 NOTICE = 'notification.relay'
+RETRY_DELIVERY = 'workflow.delivery.retry'
 
 
 class StatusChange(BaseModel):
@@ -22,6 +23,11 @@ class StatusChange(BaseModel):
 class Notice(BaseModel):
     model_config = ConfigDict(extra='forbid')
     category: Literal['operations_review', 'security_review', 'staging_acceptance']
+
+
+class RetryDelivery(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    run_id: int = Field(gt=0)
 
 
 def lock_suffix(db):
@@ -42,6 +48,15 @@ def install(m):
     def request_notice(notice: Notice, user=Depends(m.perm('manage'))):
         return request(notice, NOTICE, user)
 
+    @m.app.post('/api/approval-actions/retry-delivery')
+    def request_retry(delivery: RetryDelivery, user=Depends(m.perm('manage'))):
+        with m.db() as db:
+            found = db.execute("SELECT run_id FROM workflow_deliveries WHERE run_id=? AND state='failed'",
+                               (delivery.run_id,)).fetchone()
+        if not found:
+            raise HTTPException(409, 'Only failed deliveries may be retried')
+        return request(delivery, RETRY_DELIVERY, user)
+
     def request(payload, action, user):
         raw = json.dumps(payload.model_dump(), sort_keys=True, separators=(',', ':'))
         with m.db() as db:
@@ -59,7 +74,7 @@ def install(m):
             if not approval:
                 raise HTTPException(404, 'Approval not found')
             action = approval['action']
-            if action not in {ACTION, NOTICE}:
+            if action not in {ACTION, NOTICE, RETRY_DELIVERY}:
                 raise HTTPException(409, 'This action has no execution adapter')
             if approval['status'] not in {'approved', 'executed'}:
                 raise HTTPException(409, 'Independent approval required')
@@ -77,6 +92,19 @@ def install(m):
                 raise HTTPException(409, 'Approved payload changed')
             if approval['status'] == 'executed':
                 return {'id': approval_id, 'status': 'executed', 'repeated': True}
+            if action == RETRY_DELIVERY:
+                try:
+                    retry = RetryDelivery.model_validate_json(raw)
+                except ValidationError:
+                    raise HTTPException(409, 'Approved payload is invalid')
+                reset = db.execute("""UPDATE workflow_deliveries SET state='queued',attempts=0,next_attempt=0
+                    WHERE run_id=? AND state='failed'""", (retry.run_id,))
+                if reset.rowcount != 1:
+                    raise HTTPException(409, 'Delivery is no longer failed')
+                db.execute("UPDATE approvals SET status='executed' WHERE id=?", (approval_id,))
+                m.audit(db, user['id'], 'approval.executed', {'id': approval_id, 'action': action,
+                        'run_id': retry.run_id, 'requester': approval['actor'], 'reviewer': approval['reviewer']})
+                return {'id': approval_id, 'status': 'executed', 'repeated': False}
             if action == NOTICE:
                 try:
                     notice = Notice.model_validate_json(raw)

@@ -1,32 +1,81 @@
-# Native isolated staging
+# Isolated Ubuntu staging provisioning
 
-Use a dedicated Linux VM with systemd, Python 3.12 with venv, Nginx, PostgreSQL 16 client tools, and a dedicated PostgreSQL 16 server or service with pgvector. Match the dump and restore tools to the database major version. Use synthetic records and separate accounts for Jarvis and n8n. Do not reuse production domains, database roles, keys, ports, or destinations.
+Use a dedicated Ubuntu 24.04 LTS host with the proposed 4 vCPU, 16 GB RAM and 160 GB NVMe. Choose non-production DNS and certificates. `jarvis-staging.davethan.tech` and `n8n-staging.davethan.tech` are configurable examples. Run commands from a trusted checkout. Replace the example values and use a password manager or workload identity for credentials.
 
-The proposed host profile is Ubuntu 24.04 LTS, 4 vCPU, 16 GB RAM and 160 GB NVMe. Use `jarvis-staging.davethan.tech` and `n8n-staging.davethan.tech` only as configurable DNS examples. Apply the selected Jarvis hostname consistently in the Nginx site and `JARVIS_ALLOWED_HOSTS`. Configure the independent n8n instance with [its environment template](../deploy/n8n-staging-env.example) and [separate TLS proxy](../deploy/nginx-n8n-staging.conf.example). Use distinct service identities, credential stores and test datasets.
+## Provisioning and acceptance checklist
 
-## Provision and install
+- [ ] Provision PostgreSQL 16 and pgvector on a dedicated service. As its staging database administrator, create a separate restricted role and database. For a local PostgreSQL staging instance, use:
 
-1. Create the unprivileged system user and group `jarvis-staging`. Create `/etc/jarvis-staging/app.env` from [the environment template](../deploy/staging-env.example) with root ownership and mode 0600. Replace the example hostname and retain the loopback entry for health checks.
-2. Create a dedicated database named `jarvis_staging_<name>` and a staging database role. Provision pgvector with a database administrator. Restrict CONNECT and ownership to the intended role and management accounts. Use separate application instances, hostnames, and database credentials for different tenants. A single process serves one database. Shared-process multitenancy is outside this deployment design.
-3. For secrets, add a systemd drop-in under `/etc/systemd/system/jarvis-staging.service.d/` with a `[Service]` section and one `LoadCredentialEncrypted=NAME:/etc/jarvis-staging/credentials/NAME.cred` per managed value. Supported names include `JARVIS_DATABASE_URL`, `JARVIS_AUDIT_HMAC_KEY`, the report and observation worker tokens, `OPENAI_API_KEY`, and credentials named in the integration guide. The runtime file wins over an environment fallback. Provision encrypted files with the host's systemd credential tooling. Keep recovery material outside the host.
-4. From a trusted checkout use `sudo env JARVIS_STAGING_CONFIRM=isolated bash deploy/staging-release.sh install CHECKOUT FULL_SHA`. Set `JARVIS_STAGING_PYTHON` to an absolute trusted Python 3.12 path when it is outside `/usr/bin`. The script builds a versioned release, sets the active symlink, restarts only the staging unit and checks the loopback health endpoint. Review the journal if activation fails.
-5. Configure the separate HTTPS hostname and certificate in [the Nginx template](../deploy/nginx-staging.conf.example). Run `nginx -t` before enabling the staging site. Restrict ingress to test users and approved source networks. Configure a separate n8n instance and credential store following [the workflow inventory](WORKFLOWS.md).
+  ```sh
+  sudo -u postgres createuser --pwprompt jarvis_staging_app
+  sudo -u postgres createdb --owner=jarvis_staging_app jarvis_staging_acme
+  sudo -u postgres psql -d jarvis_staging_acme -v ON_ERROR_STOP=1 \
+    -c 'REVOKE CONNECT ON DATABASE jarvis_staging_acme FROM PUBLIC' \
+    -c 'CREATE EXTENSION vector'
+  ```
 
-Secret replacement uses a staged encrypted file and a service restart. Apply managed credential drop-ins separately to each worker that needs them. Enable `jarvis-staging-agent.service` and `jarvis-staging-delivery.timer` only after verifying their isolated configuration. For worker and provider secrets coordinate replacement with clients. Rotate audit signing keys with the [verified audit procedure](AUDIT.md).
+- [ ] Install the staging TLS key and certificate at the paths in [the Jarvis site](../deploy/nginx-staging.conf.example) using your certificate tooling. Restrict ingress to test users and authorized event senders. Stage the database credential from standard input and bootstrap using a verified release SHA:
 
-## Backup and rollback
+  ```sh
+  sudo -v
+  read -rsp 'Staging database DSN: ' STAGING_DSN; printf '\n'
+  printf '%s' "$STAGING_DSN" | sudo env JARVIS_STAGING_CONFIRM=isolated \
+    bash deploy/staging-credential.sh JARVIS_DATABASE_URL \
+    jarvis-staging.service jarvis-staging-agent.service \
+    jarvis-staging-delivery.service jarvis-staging-archive.service
+  unset STAGING_DSN
+  sudo env JARVIS_STAGING_CONFIRM=isolated bash deploy/staging-bootstrap.sh \
+    "$PWD" "$(git rev-parse HEAD)" jarvis-staging.davethan.tech
+  sudo systemctl status jarvis-staging.service
+  ```
 
-Use separate libpq services for the intended staging database and an empty database named `jarvis_staging_restore_<name>`. Pass `JARVIS_STAGING_CONFIRM=isolated` and the selected `PGSERVICE` when using `bash deploy/staging-db.sh backup FILE` or `restore FILE`. Use a private backup directory. Encrypt and copy backups to independently retained storage. Verify restoration before testing a schema upgrade. The CI drill restores the dataset into a new database and checks a synthetic record and pgvector.
+  The bootstrap installs Ubuntu packages, uses Python 3.12, configures the dedicated Nginx site and starts Jarvis. Keep a root-owned `0600` app environment file. The credential helper encrypts and verifies each value before switching the file, retains one prior encrypted copy and never restarts a service by itself. Restart only the named staging units after coordinated rotation. Roll back a credential by restoring its known-good encrypted file and verifying it with `systemd-creds decrypt` before restart. Use the [audit rotation procedure](AUDIT.md) for historical signing keys.
 
-Use `staging-release.sh rollback FULL_SHA` for releases with matching migration versions. For an incompatible schema, restore into an empty database, verify recovery, and repoint the isolated application deliberately. The script never rolls back a database automatically.
+- [ ] Install the independent n8n instance. On the same isolated host with Docker Compose already installed, use:
 
-Monitor HTTPS and loopback health, failed systemd restarts, application errors in the journal, n8n failures, PostgreSQL capacity and backup age. Restore and test audit key availability as part of a recovery drill.
+  ```sh
+  sudo install -m 0600 deploy/n8n-staging-env.example /etc/jarvis-staging/n8n.env
+  sudoedit /etc/jarvis-staging/n8n.env
+  sudo docker compose -p jarvis-staging-n8n -f deploy/n8n-staging-compose.yml config --quiet
+  sudo docker compose -p jarvis-staging-n8n -f deploy/n8n-staging-compose.yml up -d
+  sudo install -m 0644 deploy/nginx-n8n-staging.conf.example /etc/nginx/conf.d/jarvis-staging-n8n.conf
+  sudo nginx -t
+  sudo systemctl reload nginx
+  ```
 
-## Acceptance gates
+  Use a separate n8n encryption key, account, TLS files, database or data volume and workflow credentials. Replace the example host consistently in the env file and Nginx. Import and configure the 20 exports following [the workflow inventory](WORKFLOWS.md). With a separate n8n host, replace the workflow URL for Jarvis and verify the network boundary. Preserve the n8n volume and encryption key for recovery.
 
-- [ ] Verify native installation, Nginx TLS and systemd startup on a disposable Linux VM.
-- [ ] Verify database role grants, separate tenant credentials, HTTPS hostname boundaries, and per-instance n8n credentials.
-- [ ] Restore a representative encrypted backup and record recovery time and loss window.
-- [ ] Test provider endpoints, live browser microphone and notification destinations with dedicated staging credentials.
-- [ ] Run capacity, concurrency and failure drills with representative synthetic data.
-- [ ] Verify immutable retention, external audit anchoring, durable agent recovery and approved-action execution before enabling those capabilities.
+- [ ] Configure the optional agent, delivery and Object Lock workers with their isolated credential drop-ins. Set archive and backup health marker paths to a directory owned by the staging service identity. Verify Bubblewrap namespaces under that identity before enabling OCR. Then start only the configured workers:
+
+  ```sh
+  sudo -u jarvis-staging /usr/bin/bwrap --unshare-all --ro-bind /usr /usr \
+    --ro-bind /lib /lib --ro-bind-try /lib64 /lib64 /usr/bin/true
+  sudo systemctl enable --now jarvis-staging-agent.service
+  sudo systemctl enable --now jarvis-staging-delivery.timer jarvis-staging-archive.timer
+  sudo journalctl -u jarvis-staging-agent.service -u jarvis-staging-archive.service -n 40
+  ```
+
+  Configure `JARVIS_DOCUMENT_OCR_ENABLED=1` only after the preflight. Archive only to the approved independent Object Lock bucket. Set provider settings from [the provider guide](PROVIDER_TESTING.md), then review statuses and retries in **Operations health**.
+
+- [ ] Rehearse backup, restore and rollback. Define libpq services `jarvis_staging_acme` and `jarvis_staging_restore_acme` pointing to the intended source and a fresh isolated restore database. Run with the staging backup identity and its private directory:
+
+  ```sh
+  JARVIS_STAGING_CONFIRM=isolated PGSERVICE=jarvis_staging_acme \
+    bash deploy/staging-db.sh backup /path/to/private/backup.dump
+  time JARVIS_STAGING_CONFIRM=isolated PGSERVICE=jarvis_staging_restore_acme \
+    bash deploy/staging-db.sh restore /path/to/private/backup.dump
+  sudo env JARVIS_STAGING_CONFIRM=isolated bash deploy/staging-release.sh rollback FULL_SHA
+  ```
+
+  Configure backup and recovery status paths for the restore operator and stage service. Verify restored audit signatures using the preserved keyring and confirm sample data before repointing staging. Match PostgreSQL major versions for dump and restore. Rollback of a release requires matching schema versions.
+
+- [ ] Run acceptance with a dedicated administrator and synthetic fixtures. Load the nonsecret [acceptance template](../deploy/staging-acceptance-env.example), set the approved origins and configure the test login and event token through managed credentials. Confirm the agent profile and configured services before full mode:
+
+  ```sh
+  /opt/jarvis-staging/current/.venv/bin/python -m staging_acceptance
+  /opt/jarvis-staging/current/.venv/bin/python -m staging_acceptance --full --provider github --provider mail
+  ```
+
+  Run from the active release directory or install the application modules in the acceptance environment. Omit unused provider options. Full mode submits one synthetic event and one read-only agent job, verifies audit continuity and checks fresh archive, backup and recovery markers. Independently exercise the enabled external delivery destinations and test accounts, physical microphone, host firewall, TLS renewal, backup retention and recovery/latency targets.
+
+CI exercises the native Jarvis bootstrap, encrypted credential replacement, HTTPS and versioned rollback on disposable Ubuntu. It uses synthetic PostgreSQL restore, workflows and worker crashes. Real providers, real Object Lock and assigned-host acceptance require their isolated configuration.

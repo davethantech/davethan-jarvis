@@ -19,31 +19,48 @@ def aws(*arguments):
     return json.loads(response.stdout)
 
 
-def publish(path, bucket, owner, prefix, days):
+def publish(path, bucket, owner, prefix, days, object_name=None):
     if not re.fullmatch(r'[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]', bucket):
         raise ValueError('Specify an approved S3 bucket name')
     if not re.fullmatch(r'[0-9]{12}', owner) or not re.fullmatch(r'[a-z0-9][a-z0-9/_-]{0,79}', prefix):
         raise ValueError('Specify the expected AWS account and a safe checkpoint prefix')
     if not 1 <= days <= 3650:
         raise ValueError('Retention must be between 1 and 3650 days')
-    expiration = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=days)
-    key = f"{prefix.rstrip('/')}/{path.name}"
+    expiration = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).replace(microsecond=0) + timedelta(days=days)
+    if expiration <= datetime.now(timezone.utc):
+        raise ValueError('Checkpoint retention deadline has elapsed')
+    key = f"{prefix.rstrip('/')}/{object_name or path.name}"
     arguments = ('--bucket', bucket, '--expected-bucket-owner', owner, '--key', key)
     digest = base64.b64encode(hashlib.sha256(path.read_bytes()).digest()).decode()
-    receipt = aws(
-        'put-object', *arguments, '--body', str(path), '--if-none-match', '*',
-        '--checksum-algorithm', 'SHA256', '--checksum-sha256', digest,
-        '--server-side-encryption', 'AES256',
-        '--object-lock-mode', 'COMPLIANCE', '--object-lock-retain-until-date', expiration.isoformat(),
-    )
+    try:
+        receipt = aws(
+            'put-object', *arguments, '--body', str(path), '--if-none-match', '*',
+            '--checksum-algorithm', 'SHA256', '--checksum-sha256', digest,
+            '--server-side-encryption', 'AES256',
+            '--object-lock-mode', 'COMPLIANCE', '--object-lock-retain-until-date', expiration.isoformat(),
+        )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        # A successful upload may outlive the client. Reuse only an exact encrypted match.
+        receipt = aws('head-object', *arguments, '--checksum-mode', 'ENABLED')
+        if receipt.get('ChecksumSHA256') != digest or receipt.get('ServerSideEncryption') != 'AES256':
+            raise RuntimeError('Existing audit artifact content could not be verified')
+        observed_deadline = datetime.fromisoformat(receipt['ObjectLockRetainUntilDate'].replace('Z', '+00:00'))
+        if receipt.get('ObjectLockMode') != 'COMPLIANCE' or observed_deadline < expiration:
+            raise RuntimeError('Existing audit artifact violates retention policy')
     version = receipt.get('VersionId')
     if not version or version == 'null':
         raise RuntimeError('Object lock requires a versioned receipt')
-    observed = aws('get-object-retention', *arguments, '--version-id', version)['Retention']
+    retain_until = verify_retention(bucket, owner, key, version, expiration)
+    return {'bucket': bucket, 'key': key, 'version': version, 'retain_until': retain_until.isoformat()}
+
+
+def verify_retention(bucket, owner, key, version, expiration):
+    observed = aws('get-object-retention', '--bucket', bucket, '--expected-bucket-owner', owner,
+                   '--key', key, '--version-id', version)['Retention']
     retain_until = datetime.fromisoformat(observed['RetainUntilDate'].replace('Z', '+00:00'))
     if observed['Mode'] != 'COMPLIANCE' or retain_until < expiration:
         raise RuntimeError('Storage did not confirm the required retention')
-    return {'bucket': bucket, 'key': key, 'version': version, 'retain_until': retain_until.isoformat()}
+    return retain_until
 
 
 def capture_segment(db, after, limit):

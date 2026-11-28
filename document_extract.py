@@ -1,5 +1,6 @@
 """Bounded subprocess parser for text-bearing PDF and office files."""
 import io
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -17,7 +18,7 @@ def recognize(image, cwd):
     completed = subprocess.run(
         ['/usr/bin/tesseract', str(image), 'stdout', '-l', 'eng'],
         cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        timeout=5, check=True,
+        timeout=5, check=True, env=dict(os.environ, OMP_THREAD_LIMIT='1'),
     )
     return completed.stdout.decode('utf-8')
 
