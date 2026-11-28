@@ -1,4 +1,6 @@
-# Delivery and verification matrix
+# Original delivery phases
+
+This table records the initial pilot baseline. See the [current requirements and verification matrix](REQUIREMENTS.md) for the development branch.
 
 | Phase | Delivered locally | Remaining before production |
 |---|---|---|

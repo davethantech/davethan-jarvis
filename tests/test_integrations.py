@@ -34,6 +34,46 @@ def test_n8n_read(clients,monkeypatch):
  a,e=clients;monkeypatch.setattr(i,'n8n_status',lambda:[{'id':'1','name':'Test','active':False}]);assert a.get('/api/n8n/workflows').json()[0]['active'] is False;assert e.get('/api/n8n/workflows').status_code==403
 
 
+def test_mail_adapter_reads_headers_without_mutating_messages(clients, monkeypatch):
+    admin, employee = clients
+    monkeypatch.setenv('JARVIS_MAIL_ENABLED', '1')
+    monkeypatch.setenv('MAIL_USERNAME', 'mailbox@test.invalid')
+    monkeypatch.setenv('MAIL_PASSWORD', 'fixture')
+    calls = []
+
+    class DisposableMailbox:
+        def __init__(self, host, port, *, ssl_context, timeout):
+            assert (host, port, timeout) == ('imap.hostinger.com', 993, 15)
+            assert ssl_context.check_hostname
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def login(self, user, password):
+            assert (user, password) == ('mailbox@test.invalid', 'fixture')
+
+        def select(self, label, *, readonly):
+            assert label == 'INBOX' and readonly
+            return 'OK', []
+
+        def uid(self, *args):
+            calls.append(args)
+            if args[0] == 'search':
+                return 'OK', [b'1']
+            assert args[2] == '(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])'
+            return 'OK', [(b'1', b'From: user@test.invalid\r\nSubject: Fixture invoice\r\n\r\n')]
+
+    monkeypatch.setattr(i.imaplib, 'IMAP4_SSL', DisposableMailbox)
+    assert employee.get('/api/mail/preview').status_code == 403
+    response = admin.get('/api/mail/preview')
+    assert response.status_code == 200
+    assert response.json()[0]['category'] == 'finance'
+    assert [call[0] for call in calls] == ['search', 'fetch']
+
+
 def test_oidc_callback_consumes_state_and_rejects_subject_conflicts(clients, monkeypatch):
     for key, value in {
         'JARVIS_GOOGLE_ENABLED': '1',
