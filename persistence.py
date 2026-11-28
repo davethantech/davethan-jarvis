@@ -104,3 +104,12 @@ def migrate(c):
     if pg:
         # Extension must be installed by an authorised database administrator.
         c.execute('CREATE TABLE IF NOT EXISTS document_vectors(document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE, model TEXT NOT NULL, content_hash TEXT NOT NULL, embedding vector NOT NULL)')
+        c.execute('''CREATE TABLE IF NOT EXISTS document_passages(
+            document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+            start_offset INTEGER NOT NULL,
+            end_offset INTEGER NOT NULL,
+            model TEXT NOT NULL,
+            content_hash TEXT NOT NULL,
+            embedding vector NOT NULL,
+            PRIMARY KEY(document_id, start_offset)
+        )''')

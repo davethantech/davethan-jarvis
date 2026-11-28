@@ -44,22 +44,43 @@ def test_postgres_rag_and_conversation_routes(monkeypatch):
             monkeypatch.setenv('JARVIS_EMBEDDINGS_ENABLED', '1')
             monkeypatch.setenv('OPENAI_EMBEDDING_MODEL', 'fixture')
             monkeypatch.delenv('JARVIS_RAG_EXTERNAL_ENABLED', raising=False)
-            monkeypatch.setattr(vector_store, 'embeddings', lambda texts: [[1.0, 0.0] for _ in texts])
+            marker = 'unique-terminal-passage'
+            monkeypatch.setattr(vector_store, 'embeddings', lambda texts: [
+                [1.0, 0.0] if marker in text else [0.0, 1.0] for text in texts
+            ])
             email, password = 'admin@test.invalid', 'test-password-only'
             m.bootstrap(email, password)
             with TestClient(m.app) as client:
                 login = client.post('/api/login', json={'email': email, 'password': password})
                 assert login.status_code == 200
                 client.headers['X-CSRF-Token'] = login.json()['csrf']
+                body = 'Check the pressure valve. ' + 'é' * 7100 + marker
                 document = client.post('/api/documents', json={
-                    'title': 'Maintenance guide', 'body': 'Check the pressure valve.',
+                    'title': 'Maintenance guide', 'body': body,
                 })
                 assert document.status_code == 200
                 document_id = document.json()['id']
-                assert client.post(f'/api/knowledge/index/{document_id}').status_code == 200
-                rag = client.post('/api/intelligence/rag', json={'prompt': 'Maintenance'})
+                with m.db() as db:
+                    db.execute('''INSERT INTO document_vectors(document_id,model,content_hash,embedding)
+                        VALUES(?,?,?,?::vector)''', (document_id, 'fixture',
+                        vector_store.fingerprint({'title': 'Maintenance guide', 'body': body}), '[0,1]'))
+                legacy = client.post('/api/knowledge/vector', json={'prompt': 'Maintenance'})
+                assert legacy.json()[0]['start_offset'] == 0
+                indexed = client.post(f'/api/knowledge/index/{document_id}')
+                assert indexed.status_code == 200
+                assert indexed.json()['passages'] > 1
+                rag = client.post('/api/intelligence/rag', json={'prompt': marker})
                 assert rag.status_code == 200
                 assert [source['id'] for source in rag.json()['sources']] == [document_id]
+                source = rag.json()['sources'][0]
+                assert source['start_offset'] > 6000
+                assert source['excerpt'] == body[source['start_offset']:source['end_offset']]
+                assert marker in rag.json()['answer']
+                with m.db() as db:
+                    db.execute("UPDATE documents SET visibility='admin' WHERE id=?", (document_id,))
+                assert client.post('/api/knowledge/vector', json={'prompt': marker}).json() == []
+                with m.db() as db:
+                    db.execute("UPDATE documents SET visibility='staff' WHERE id=?", (document_id,))
 
                 created = client.post('/api/conversations', json={'title': 'Maintenance'})
                 assert created.status_code == 200

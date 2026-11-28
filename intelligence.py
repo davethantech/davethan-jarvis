@@ -27,7 +27,11 @@ def install(m):
     @m.app.post('/api/intelligence/rag')
     def rag(b: Question, u=Depends(m.perm('chat'))):
         docs = vector_store.search(m,b.prompt) if os.getenv('JARVIS_VECTOR_ENABLED')=='1' else retrieve(m,b.prompt,u)
-        sources = [{'id':d['id'],'title':d['title'],'excerpt':d['body'][:1200]} for d in docs]
+        sources = [
+            vector_store.source(d) if 'start_offset' in d
+            else {'id': d['id'], 'title': d['title'], 'excerpt': d['body'][:1200]}
+            for d in docs
+        ]
         answer = '\n\n'.join(f"[{d['id']}] {d['excerpt']}" for d in sources) or 'No matching authorised documents.'
         mode = 'local extractive retrieval'
         if os.getenv('JARVIS_RAG_EXTERNAL_ENABLED')=='1':
