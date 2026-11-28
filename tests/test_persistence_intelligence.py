@@ -24,7 +24,7 @@ def users(tmp_path,monkeypatch):
 def test_migrations_repeatable(users):
     m.init()
     with m.db() as c:
-        assert [r[0] for r in c.execute('SELECT version FROM schema_migrations ORDER BY version')]==[1,2,3]
+        assert [r[0] for r in c.execute('SELECT version FROM schema_migrations ORDER BY version')]==[1,2,3,4]
 
 def test_rag_access(users):
     a,e=users

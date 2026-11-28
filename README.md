@@ -36,7 +36,7 @@ Disabled by default. Set `JARVIS_AI_ENABLED=1`, `OPENAI_API_KEY`, and `OPENAI_MO
 
 ## n8n example
 
-`workflows/manual-health-check.json` is an inactive example for a same-host native n8n instance. It has not been imported or run against n8n. No workflow runs automatically.
+`workflows/` contains the health check and two scheduled business report exports. See [n8n business workflows](docs/WORKFLOWS.md) for isolated configuration, execution history and current coverage. The exports are inactive on import.
 
 ## Deployment and safety
 

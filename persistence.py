@@ -30,6 +30,11 @@ CREATE TABLE IF NOT EXISTS conversation_turns(id INTEGER PRIMARY KEY, conversati
 CREATE INDEX IF NOT EXISTS conversations_owner ON conversations(owner);
 CREATE INDEX IF NOT EXISTS conversation_turns_parent ON conversation_turns(conversation_id);
 """),
+    (4, """CREATE TABLE IF NOT EXISTS scheduled_reports(
+        workflow TEXT NOT NULL, period_start TEXT NOT NULL, run_id INTEGER REFERENCES workflow_runs(id),
+        PRIMARY KEY(workflow, period_start)
+    );
+"""),
 )
 ID_TABLES = frozenset(('users','records','audit','documents','approvals','messages','workflow_runs','agent_profiles','agent_runs','conversations','conversation_turns'))
 
