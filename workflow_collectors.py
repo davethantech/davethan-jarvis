@@ -2,15 +2,46 @@
 import argparse
 from datetime import datetime, timezone
 import hashlib
+import socket
+import ssl
 from urllib.parse import urlsplit
 
 import httpx
 
-from github_activity import activity
+from github_activity import activity, failed_runs
 from integrations import config, enabled, mail_preview
 
 
 def normalized(source):
+    if source == 'github-ci':
+        repo, runs = failed_runs()
+        return 'wf06', [{
+            'event_id': hashlib.sha256(f'{repo}:{id}:{attempt}'.encode()).hexdigest(),
+            'asset': repo[:120], 'outcome': 'failure',
+        } for id, attempt in runs]
+    if source in {'website', 'tls'}:
+        target, host = config('JARVIS_COLLECTOR_MONITOR_URL', 'JARVIS_COLLECTOR_MONITOR_HOST')
+        location = urlsplit(target)
+        if (location.scheme != 'https' or location.hostname != host or len(host) > 120 or location.username
+            or location.password or location.port not in {None, 443} or location.query or location.fragment):
+            raise ValueError('Configure an approved HTTPS monitor target')
+        stamp = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M')
+        if source == 'website':
+            try:
+                with httpx.Client(timeout=5, trust_env=False, follow_redirects=False) as client:
+                    with client.stream('GET', target) as response:
+                        value = response.status_code
+            except httpx.HTTPError:
+                value = None
+            fields = {'http_status': value}
+        else:
+            context = ssl.create_default_context()
+            with socket.create_connection((host, 443), timeout=5) as connection:
+                with context.wrap_socket(connection, server_hostname=host) as secured:
+                    expires = ssl.cert_time_to_seconds(secured.getpeercert()['notAfter'])
+            fields = {'days_remaining': int((expires - datetime.now(timezone.utc).timestamp()) // 86400)}
+        event_id = hashlib.sha256(f'{host}:{stamp}:{fields}'.encode()).hexdigest()
+        return ('wf03' if source == 'website' else 'wf04'), [{'event_id': event_id, 'asset': host, **fields}]
     if source == 'github':
         result = activity()
         if result['commits_truncated'] or result['pull_requests_incomplete']:
@@ -19,7 +50,7 @@ def normalized(source):
         day = datetime.now(timezone.utc).date().isoformat()
         key = hashlib.sha256(f"{day}:{result['repository']}:{result['commits']}:{result['pull_requests']}".encode()).hexdigest()
         return 'wf05', [{
-            'event_id': key, 'asset': result['repository'], 'commits': result['commits'],
+            'event_id': key, 'asset': result['repository'][:120], 'commits': result['commits'],
             'pull_requests': result['pull_requests'],
         }]
     mailbox, = config('JARVIS_COLLECTOR_MAILBOX_ID')
@@ -50,5 +81,5 @@ def collect(source):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('source', choices=['github', 'mail'])
+    parser.add_argument('source', choices=['github', 'github-ci', 'mail', 'website', 'tls'])
     print(f'Delivered {collect(parser.parse_args().source)} observations.')
