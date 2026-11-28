@@ -4,11 +4,13 @@ from contextlib import contextmanager, asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError, InvalidHashError
 from datetime import datetime, timezone
 import audit_integrity
+from credentials import secret
 
 ROOT=Path(__file__).parent
 DB=os.getenv('JARVIS_DB',str(ROOT/'jarvis.db'))
@@ -18,6 +20,8 @@ async def lifespan(app):
     init()
     yield
 app=FastAPI(lifespan=lifespan,title='Davethan Jarvis isolated pilot',version='0.4.0-dev',docs_url=None,redoc_url=None,openapi_url=None)
+if hosts := os.getenv('JARVIS_ALLOWED_HOSTS', '').strip():
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=[host.strip() for host in hosts.split(',')])
 ROLES={'admin':{'read','audit','manage','approve','knowledge','chat'},'leadership':{'read','audit','approve','chat'},'employee':{'read','chat'}}
 KINDS={'applications','repositories','incidents','workflows','sales','projects','support','finance','hr','subscriptions'}
 # Restrict confidential modules to administrators in this pilot.
@@ -145,7 +149,7 @@ def chat(b:Chat,u=Depends(perm('chat'))):
     mode='local keyword retrieval; no LLM call'
     # Explicit opt-in: only user prompt is sent; stored company documents stay local.
     if os.getenv('JARVIS_AI_ENABLED')=='1':
-        key=os.getenv('OPENAI_API_KEY',''); model=os.getenv('OPENAI_MODEL','')
+        key=secret('OPENAI_API_KEY'); model=os.getenv('OPENAI_MODEL','')
         if not key or not model: raise HTTPException(503,'AI provider is not configured')
         import httpx
         try:
@@ -238,6 +242,8 @@ import access_admin
 access_admin.install(sys.modules[__name__])
 import github_activity
 github_activity.install(sys.modules[__name__])
+import knowledge_import
+knowledge_import.install(sys.modules[__name__])
 if __name__=='__main__':
     import argparse,getpass
     p=argparse.ArgumentParser();p.add_argument('email');p.add_argument('--role',default='admin');a=p.parse_args();bootstrap(a.email,getpass.getpass('New password (14+ characters): '),a.role)

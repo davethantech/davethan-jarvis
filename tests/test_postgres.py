@@ -70,9 +70,11 @@ def test_postgres_rag_and_conversation_routes(monkeypatch):
                         vector_store.fingerprint({'title': 'Maintenance guide', 'body': body}), '[0,1]'))
                 legacy = client.post('/api/knowledge/vector', json={'prompt': 'Maintenance'})
                 assert legacy.json()[0]['start_offset'] == 0
-                indexed = client.post(f'/api/knowledge/index/{document_id}')
+                indexed = client.post('/api/knowledge/reindex', json={'ids': [document_id, document_id, 9999]})
                 assert indexed.status_code == 200
-                assert indexed.json()['passages'] > 1
+                successful, missing = indexed.json()['results']
+                assert successful['passages'] > 1
+                assert missing == {'document_id': 9999, 'indexed': False, 'status': 404}
                 rag = client.post('/api/intelligence/rag', json={'prompt': marker})
                 assert rag.status_code == 200
                 assert [source['id'] for source in rag.json()['sources']] == [document_id]

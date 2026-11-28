@@ -66,6 +66,28 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -c "import os, psycopg; c=psycopg.connect(os.environ['JARVIS_TEST_POSTGRES_URL'],autocommit=True); c.execute('CREATE EXTENSION IF NOT EXISTS vector'); c.close()"
       - run: python -m pytest -q tests/test_postgres.py
+      - name: Validate staging database boundaries and restore
+        env:
+          JARVIS_STAGING_CONFIRM: isolated
+          PGHOST: 127.0.0.1
+          PGUSER: jarvis_test
+          PGPASSWORD: disposable_ci_only
+        run: |
+          bash -n deploy/staging-release.sh
+          bash -n deploy/staging-db.sh
+          for db in alpha beta restore_alpha; do
+            createdb --maintenance-db=jarvis_test "jarvis_staging_$db"
+          done
+          for db in alpha beta; do
+            psql -X -v ON_ERROR_STOP=1 -d "jarvis_staging_$db" -c 'CREATE EXTENSION vector'
+          done
+          python tests/staging-isolation.py
+          export PGSERVICEFILE="$RUNNER_TEMP/jarvis-postgres-services"
+          printf '[alpha]\ndbname=jarvis_staging_alpha\n[restore]\ndbname=jarvis_staging_restore_alpha\n' > "$PGSERVICEFILE"
+          PGSERVICE=alpha bash deploy/staging-db.sh backup "$RUNNER_TEMP/alpha.dump"
+          PGSERVICE=restore bash deploy/staging-db.sh restore "$RUNNER_TEMP/alpha.dump"
+          test "$(PGSERVICE=restore psql -X -At -c "SELECT title FROM documents")" = 'Alpha Orchid'
+          test "$(PGSERVICE=restore psql -X -At -c "SELECT '[1,2]'::vector")" = '[1,2]'
 
   n8n-health:
     runs-on: ubuntu-latest

@@ -2,11 +2,11 @@
 import hashlib
 import hmac
 import json
-import os
+from credentials import secret
 
 
 def key():
-    value = os.getenv('JARVIS_AUDIT_HMAC_KEY', '')
+    value = secret('JARVIS_AUDIT_HMAC_KEY')
     if value and (len(value) < 32 or not value.isascii()):
         raise RuntimeError('Audit integrity key must contain at least 32 ASCII characters')
     return value.encode()

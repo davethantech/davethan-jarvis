@@ -21,3 +21,12 @@ The rows below distinguish implementation, automated evidence and acceptance dep
 | Security, deployment and release | `docs/AUDIT.md`, `deploy/`, `.github/workflows/ci.yml` | Standard app and security regression tests, disposable database, n8n and Chromium checks | Dependency review, independent security assessment, secret management, tenant separation, staging acceptance and separate deployment authorization |
 
 On 28 November 2026, `pip-audit -r requirements.txt` identified advisories for the previous Starlette, PyJWT and pytest versions. After upgrading the pins and their FastAPI dependency, a second scan returned no known vulnerabilities for the resolved Python requirements. This check covers known package advisories at the time of the scan. Container, host and deployment security assessment remains open.
+
+## Staging engineering
+
+| Requirement | Implementation and evidence | Remaining |
+|---|---|---|
+| Tenant boundary | One application process and database per tenant, trusted host allowlist, secure host-only sessions, and a two-database PostgreSQL regression for rejected cross-tenant sessions, documents and audit reads | Separate least-privilege roles on the staging host and any shared-process tenancy |
+| Managed credentials | `credentials.py` supports systemd service credentials and tests precedence and invalid-file handling | Host-level provisioning, overlapping rotations, and audit signing-key rotation |
+| Bulk knowledge | `knowledge_import.py` supports atomic bounded UTF-8 TXT, Markdown and CSV ingestion, private visibility by default and bounded reindexing | Binary formats, resumable jobs and representative file-load testing |
+| Staging release and recovery | [Native staging guide](STAGING.md), systemd/Nginx templates, versioned installer, guarded rollback, and a disposable PostgreSQL backup/restore drill | VM and HTTPS acceptance, retained encrypted backups, RPO/RTO, load and infrastructure monitoring |

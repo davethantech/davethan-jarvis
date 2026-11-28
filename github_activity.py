@@ -1,5 +1,4 @@
 """Read-only activity adapter for one explicitly configured test repository."""
-import os
 import re
 from datetime import datetime, timedelta, timezone
 
@@ -7,6 +6,7 @@ import httpx
 from fastapi import Depends, HTTPException
 
 from integrations import config, enabled
+from credentials import secret
 
 PAGE_LIMIT = 3
 PAGE_SIZE = 100
@@ -19,7 +19,7 @@ def activity():
         raise HTTPException(503, 'GitHub repository configuration is invalid')
     since = (datetime.now(timezone.utc) - timedelta(days=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
     headers = {'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2026-03-10'}
-    token = os.getenv('JARVIS_GITHUB_ACTIVITY_TOKEN')
+    token = secret('JARVIS_GITHUB_ACTIVITY_TOKEN')
     if token:
         headers['Authorization'] = 'Bearer ' + token
     with httpx.Client(base_url='https://api.github.com', headers=headers,

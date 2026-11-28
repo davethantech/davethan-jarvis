@@ -1,7 +1,7 @@
 """Process authenticated observations from isolated monitoring systems."""
 import hmac
 import json
-import os
+from credentials import secret
 from typing import Annotated, Literal
 
 from fastapi import Depends, HTTPException
@@ -146,7 +146,7 @@ def classify(event):
 
 
 def ingest_identity(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
-    token = os.getenv('JARVIS_OBSERVATION_WORKER_TOKEN', '')
+    token = secret('JARVIS_OBSERVATION_WORKER_TOKEN')
     if len(token) < 32 or not token.isascii():
         raise HTTPException(503, 'Observation worker disabled')
     if not credentials or not credentials.credentials.isascii() or not hmac.compare_digest(

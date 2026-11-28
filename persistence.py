@@ -1,8 +1,9 @@
 """Explicit SQLite/PostgreSQL portability for the existing pilot SQL."""
-import os
 import re
 import sqlite3
 from contextlib import contextmanager
+import os
+from credentials import secret
 
 BASE_SCHEMA = """CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE NOT NULL,password TEXT NOT NULL,role TEXT NOT NULL,active INTEGER DEFAULT 1);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER REFERENCES users(id),csrf TEXT NOT NULL,expires INTEGER NOT NULL);
@@ -98,13 +99,15 @@ class Postgres:
 
 @contextmanager
 def connect(path):
-    dsn = os.getenv('JARVIS_DATABASE_URL', '').strip()
+    dsn = secret('JARVIS_DATABASE_URL').strip()
     if dsn:
         import psycopg
         from psycopg.rows import dict_row
         with psycopg.connect(dsn, row_factory=dict_row, connect_timeout=5) as conn:
             yield Postgres(conn)
     else:
+        if os.getenv('JARVIS_REQUIRE_POSTGRES') == '1':
+            raise RuntimeError('PostgreSQL is required but its connection is not configured')
         conn = sqlite3.connect(path, timeout=10)
         conn.row_factory = sqlite3.Row
         conn.execute('PRAGMA foreign_keys=ON')

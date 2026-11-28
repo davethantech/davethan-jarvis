@@ -1,7 +1,7 @@
 """Scheduled, idempotent reporting for a scoped n8n service identity."""
 import hmac
 import json
-import os
+from credentials import secret
 from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, HTTPException
@@ -16,7 +16,7 @@ bearer = HTTPBearer(auto_error=False)
 
 
 def authenticate(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
-    token = os.getenv('JARVIS_REPORT_WORKER_TOKEN', '')
+    token = secret('JARVIS_REPORT_WORKER_TOKEN')
     if len(token) < 32 or not token.isascii():
         raise HTTPException(503, 'Report worker disabled')
     if not credentials or not credentials.credentials.isascii() or not hmac.compare_digest(

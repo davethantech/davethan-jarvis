@@ -6,11 +6,12 @@ import httpx
 from fastapi import Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
+from credentials import secret
 
 def enabled(name):
     if os.getenv(name)!='1': raise HTTPException(503,'Integration disabled')
 def config(*names):
-    v=[os.getenv(n,'') for n in names]
+    v=[secret(n) for n in names]
     if not all(v): raise HTTPException(503,'Integration configuration incomplete')
     return v
 
