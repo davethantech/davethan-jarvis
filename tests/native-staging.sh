@@ -32,6 +32,8 @@ sudo systemd-analyze verify /etc/systemd/system/jarvis-staging-agent.service \
     /etc/systemd/system/jarvis-staging-archive.service /etc/systemd/system/jarvis-staging-archive.timer
 sudo systemctl start jarvis-staging-delivery.service
 sudo env JARVIS_STAGING_CONFIRM=isolated bash deploy/staging-preflight.sh
+sudo install -m 0600 deploy/n8n-staging-env.example /etc/jarvis-staging/n8n.env
+sudo docker compose -p jarvis-staging-n8n -f deploy/n8n-staging-compose.yml config --quiet
 
 curl --fail --silent --show-error --noproxy '*' \
     --resolve jarvis-staging.example.invalid:443:127.0.0.1 \

@@ -129,6 +129,7 @@ jobs:
           PYTHONPATH=. python tests/ocr-staging.py
           sudo env PYTHONPATH=/opt/jarvis-staging/current JARVIS_REQUIRE_PARSER_SANDBOX=1 \
             /opt/jarvis-staging/current/.venv/bin/python tests/ocr-staging.py
+          python tests/native-http-soak.py
 
   dependency-audit:
     runs-on: ubuntu-24.04

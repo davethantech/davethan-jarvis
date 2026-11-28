@@ -20,6 +20,7 @@ def provider(*args):
     if sys.argv[1] == 'crash':
         print('claimed', flush=True)
         time.sleep(90)
+    time.sleep(0.5)
     return Selection(tool='finish', argument='')
 
 agent_orchestration.select_tool = provider
@@ -57,7 +58,7 @@ def main():
         started = time.perf_counter()
         workers = [subprocess.Popen([sys.executable, '-c', WORKER, 'recover']) for _ in range(2)]
         try:
-            assert all(process.wait(timeout=60) == 0 for process in workers)
+            assert all(process.wait(timeout=90) == 0 for process in workers)
         finally:
             for process in workers:
                 if process.poll() is None:

@@ -1,5 +1,6 @@
 """Transactional outbox for minimal workflow notifications."""
 import os
+import logging
 import time
 
 from fastapi import HTTPException
@@ -38,6 +39,8 @@ def dispatch(m):
         db.execute('UPDATE workflow_deliveries SET state=?,attempts=?,next_attempt=? WHERE run_id=?',
                    (state, attempts, now + 30 * 2**(attempts - 1), item['run_id']))
         m.audit(db, None, 'workflow.delivery', {'run_id': item['run_id'], 'state': state, 'attempts': attempts})
+        if state == 'failed':
+            logging.error('Workflow notification exhausted delivery attempts (run %s)', item['run_id'])
     return True
 
 
