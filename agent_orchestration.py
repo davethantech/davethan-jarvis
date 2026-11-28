@@ -61,6 +61,12 @@ def select_tool(key, model, intent, department, modules, steps):
 
 
 def install(m):
+    def active_manager(db, user_id):
+        user = db.execute('SELECT id,role FROM users WHERE id=? AND active=1', (user_id,)).fetchone()
+        if not user or 'manage' not in m.ROLES.get(user['role'], set()):
+            raise HTTPException(403, 'Agent permission was revoked')
+        return user
+
     @m.app.post('/api/agent-profiles/{pid}/tasks')
     def run_task(pid: int, request: TaskRequest, u=Depends(m.perm('manage'))):
         enabled('JARVIS_AGENT_MODEL_ENABLED')
@@ -93,7 +99,7 @@ def install(m):
                     break
                 seen.add(signature)
                 with m.db() as db:
-                    result = read_tool(m, db, department, u, call)
+                    result = read_tool(m, db, department, active_manager(db, u['id']), call)
                     m.audit(db, u['id'], 'agent.task_tool', {
                         'task_id': task, 'profile_id': pid, 'tool': call.tool,
                     })
@@ -108,9 +114,14 @@ def install(m):
                 status = 'provider_error'
                 break
         with m.db() as db:
+            try:
+                active_manager(db, u['id'])
+            except HTTPException:
+                status = 'tool_denied'
+                results.clear()
             db.execute('UPDATE agent_tasks SET status=?,updated=? WHERE id=?', (status, m.now(), task))
             m.audit(db, u['id'], 'agent.task_finished', {
-                'task_id': task, 'profile_id': pid, 'status': status, 'steps': len(results),
+                'task_id': task, 'profile_id': pid, 'status': status, 'steps': len(context),
             })
         return {'id': task, 'status': status, 'results': results, 'external_actions': False}
 

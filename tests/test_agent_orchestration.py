@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 import agent_orchestration
-from test_app import clients
+from test_app import clients, m
 
 
 @pytest.fixture
@@ -72,3 +72,18 @@ def test_agent_provider_failure_is_recorded(agent, monkeypatch):
     monkeypatch.setattr(agent_orchestration, 'select_tool', offline)
     assert admin.post(path, json={'prompt': 'Run'}).json()['status'] == 'provider_error'
     assert admin.get('/api/agent-tasks').json()[0]['status'] == 'provider_error'
+
+
+def test_agent_rechecks_role_after_model_responds(agent, monkeypatch):
+    admin, _, path = agent
+    user_id = admin.get('/api/me').json()['id']
+
+    def revoke(*args):
+        with m.db() as db:
+            db.execute("UPDATE users SET role='employee' WHERE id=?", (user_id,))
+        return agent_orchestration.Selection(tool='record_summary', argument='repositories')
+
+    monkeypatch.setattr(agent_orchestration, 'select_tool', revoke)
+    response = admin.post(path, json={'prompt': 'Read repositories'}).json()
+    assert response['status'] == 'tool_denied'
+    assert response['results'] == []

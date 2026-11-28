@@ -3,6 +3,7 @@ import integrations as i
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 from app import app
 
@@ -117,3 +118,30 @@ def test_oidc_callback_consumes_state_and_rejects_subject_conflicts(clients, mon
         identity.update(email='employee@test.invalid', sub='different-subject')
         state = start(client)
         assert client.get(path, params={'code': 'fixture', 'state': state}).status_code == 403
+
+
+def test_google_claim_validation_uses_signature_audience_nonce_and_domain(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    import jwt
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    monkeypatch.setattr(jwt, 'PyJWKClient', lambda *a, **kw: SimpleNamespace(
+        get_signing_key_from_jwt=lambda token: SimpleNamespace(key=key.public_key()),
+    ))
+    now = datetime.now(timezone.utc)
+    claims = {
+        'iat': now, 'exp': now + timedelta(minutes=5), 'iss': 'https://accounts.google.com',
+        'aud': 'fixture-client', 'sub': 'fixture-user', 'nonce': 'fixture-nonce',
+        'email': 'employee@test.invalid', 'hd': 'test.invalid', 'email_verified': True,
+    }
+    token = jwt.encode(claims, key, algorithm='RS256')
+    assert i.google_claims(token, 'fixture-nonce', 'fixture-client', 'test.invalid')['sub'] == 'fixture-user'
+    for replacement in [{'nonce': 'unexpected'}, {'hd': 'other.invalid'}, {'email_verified': False}]:
+        invalid = jwt.encode(dict(claims, **replacement), key, algorithm='RS256')
+        with pytest.raises(ValueError):
+            i.google_claims(invalid, 'fixture-nonce', 'fixture-client', 'test.invalid')
+    with pytest.raises(jwt.InvalidAudienceError):
+        i.google_claims(token, 'fixture-nonce', 'other-client', 'test.invalid')
