@@ -51,7 +51,10 @@ def current(request:Request):
     with db() as c:
         u=c.execute('SELECT u.id,u.email,u.role,s.csrf FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.active=1',(digest(token),int(time.time()))).fetchone()
     if not u: raise HTTPException(401,'Sign in required')
-    if request.method not in ('GET','HEAD','OPTIONS') and not hmac.compare_digest(request.headers.get('X-CSRF-Token',''),u['csrf']): raise HTTPException(403,'CSRF validation failed')
+    if request.method not in ('GET', 'HEAD', 'OPTIONS'):
+        csrf = request.headers.get('X-CSRF-Token', '')
+        if not csrf.isascii() or not hmac.compare_digest(csrf, u['csrf']):
+            raise HTTPException(403, 'CSRF validation failed')
     return dict(u)
 def perm(p):
     def check(u=Depends(current)):
@@ -72,9 +75,16 @@ def health():
 def login(body:Login,request:Request,response:Response):
     email=body.email.strip().lower(); key=digest(email+'|'+(request.client.host if request.client else 'unknown')); t=int(time.time())
     with db() as c:
-        a=c.execute('SELECT * FROM attempts WHERE key=?',(key,)).fetchone()
-        if a and a['until']>t and a['count']>=5: raise HTTPException(429,'Retry later')
-        c.execute('INSERT INTO attempts VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN attempts.until>? THEN attempts.count+1 ELSE 1 END,until=CASE WHEN attempts.until>? THEN attempts.until ELSE ? END',(key,1,t+300,t,t,t+300))
+        attempt = c.execute(
+            """INSERT INTO attempts(key, count, until) VALUES(?, 1, ?)
+            ON CONFLICT(key) DO UPDATE SET
+                count=CASE WHEN attempts.until>? THEN attempts.count+1 ELSE 1 END,
+                until=CASE WHEN attempts.until>? THEN attempts.until ELSE excluded.until END
+            WHERE attempts.until<=? OR attempts.count<5""",
+            (key, t + 300, t, t, t),
+        )
+        if attempt.rowcount != 1:
+            raise HTTPException(429, 'Retry later')
         u=c.execute('SELECT * FROM users WHERE email=? AND active=1',(email,)).fetchone()
         try: valid=bool(u and ph.verify(u['password'],body.password))
         except (VerificationError,InvalidHashError): valid=False
@@ -165,7 +175,12 @@ def decide(id:int,b:Decision,u=Depends(perm('approve'))):
         r=c.execute('SELECT * FROM approvals WHERE id=?',(id,)).fetchone()
         if not r: raise HTTPException(404,'Not found')
         if r['actor']==u['id']: raise HTTPException(403,'Independent reviewer required')
-        if not hmac.compare_digest(r['payload_hash'],b.payload_hash) or not hmac.compare_digest(r['payload_hash'],digest(r['action']+'|'+r['payload'])): raise HTTPException(409,'Action changed')
+        if (
+            not b.payload_hash.isascii()
+            or not hmac.compare_digest(r['payload_hash'], b.payload_hash)
+            or not hmac.compare_digest(r['payload_hash'], digest(r['action'] + '|' + r['payload']))
+        ):
+            raise HTTPException(409, 'Action changed')
         n=c.execute("UPDATE approvals SET status=?,reviewer=? WHERE id=? AND status='pending'",(b.decision,u['id'],id)).rowcount
         if n!=1: raise HTTPException(409,'Already decided')
         audit(c,u['id'],'approval.'+b.decision,{'id':id})
