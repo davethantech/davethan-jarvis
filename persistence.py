@@ -25,8 +25,13 @@ CREATE INDEX IF NOT EXISTS records_kind ON records(kind);
 CREATE INDEX IF NOT EXISTS documents_visibility ON documents(visibility);
 CREATE INDEX IF NOT EXISTS agent_runs_actor ON agent_runs(actor);
 """),
+    (3, """CREATE TABLE IF NOT EXISTS conversations(id INTEGER PRIMARY KEY, owner INTEGER NOT NULL REFERENCES users(id), title TEXT NOT NULL, created TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS conversation_turns(id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, prompt TEXT NOT NULL, answer TEXT NOT NULL, sources TEXT NOT NULL, created TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS conversations_owner ON conversations(owner);
+CREATE INDEX IF NOT EXISTS conversation_turns_parent ON conversation_turns(conversation_id);
+"""),
 )
-ID_TABLES = frozenset(('users','records','audit','documents','approvals','messages','workflow_runs','agent_profiles','agent_runs'))
+ID_TABLES = frozenset(('users','records','audit','documents','approvals','messages','workflow_runs','agent_profiles','agent_runs','conversations','conversation_turns'))
 
 class Row(dict):
     def __getitem__(self, key):

@@ -1,5 +1,5 @@
 """Governed retrieval and read-only departmental analysis."""
-import os, json
+import os, json, re
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 from enterprise import rank
@@ -21,6 +21,9 @@ def retrieve(m, prompt, user):
 def install(m):
     import vector_store
     vector_store.install(m)
+    import conversations, agent_tools
+    conversations.install(m)
+    agent_tools.install(m)
     @m.app.post('/api/intelligence/rag')
     def rag(b: Question, u=Depends(m.perm('chat'))):
         docs = vector_store.search(m,b.prompt) if os.getenv('JARVIS_VECTOR_ENABLED')=='1' else retrieve(m,b.prompt,u)
@@ -40,7 +43,12 @@ def install(m):
                     r.raise_for_status()
                     answer=r.json()['choices'][0]['message']['content']
                     if not isinstance(answer,str): raise ValueError('Invalid answer')
-                    mode='hosted grounded generation; citations unverified'
+                    cited={int(x) for x in re.findall(r'\[(\d+)\]',answer)}
+                    if not cited or not cited.issubset({s['id'] for s in sources}):
+                        answer='\n\n'.join(f"[{s['id']}] {s['excerpt']}" for s in sources)
+                        mode='extractive fallback: invalid or missing citations'
+                    else:
+                        mode='hosted generation; source identifiers checked, claims unverified'
                 except (httpx.HTTPError,KeyError,IndexError,ValueError,TypeError):
                     raise HTTPException(502,'RAG provider failed')
             else:

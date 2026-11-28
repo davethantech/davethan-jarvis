@@ -1,0 +1,66 @@
+"""Owner-scoped, local-only conversational retrieval."""
+import json
+from fastapi import Depends, HTTPException
+from pydantic import BaseModel, Field
+from enterprise import rank
+
+class NewConversation(BaseModel):
+    title:str=Field(min_length=1,max_length=200)
+
+class Turn(BaseModel):
+    prompt:str=Field(min_length=1,max_length=4000)
+
+def install(m):
+    def owned(c,cid,u):
+        row=c.execute('SELECT * FROM conversations WHERE id=? AND owner=?',(cid,u['id'])).fetchone()
+        if not row: raise HTTPException(404,'Conversation not found')
+        return row
+
+    @m.app.post('/api/conversations')
+    def create(b:NewConversation,u=Depends(m.perm('chat'))):
+        with m.db() as c:
+            cid=c.execute('INSERT INTO conversations(owner,title,created) VALUES(?,?,?)',(u['id'],b.title,m.now())).lastrowid
+            m.audit(c,u['id'],'conversation.created',{'id':cid})
+        return {'id':cid}
+
+    @m.app.get('/api/conversations')
+    def listing(u=Depends(m.perm('chat'))):
+        with m.db() as c:
+            return [dict(r) for r in c.execute('SELECT id,title,created FROM conversations WHERE owner=? ORDER BY id DESC LIMIT 100',(u['id'],))]
+
+    @m.app.get('/api/conversations/{cid}')
+    def history(cid:int,u=Depends(m.perm('chat'))):
+        with m.db() as c:
+            owned(c,cid,u)
+            # Recheck current document permissions before returning historical text.
+            rows=c.execute('SELECT id,prompt,answer,sources,created FROM conversation_turns WHERE conversation_id=? ORDER BY id DESC LIMIT 100',(cid,)).fetchall()
+            output=[]
+            for row in reversed(rows):
+                item=dict(row)
+                ids=json.loads(item.pop('sources'))
+                allowed=all(c.execute('SELECT id FROM documents WHERE id=? AND (visibility=? OR ?=1)',(doc_id,'staff',int(u['role']=='admin'))).fetchone() for doc_id in ids)
+                if not allowed: item['answer']='Historical answer withheld because source access changed.'
+                output.append(item)
+            return output
+
+    @m.app.post('/api/conversations/{cid}/turns')
+    def turn(cid:int,b:Turn,u=Depends(m.perm('chat'))):
+        with m.db() as c:
+            owned(c,cid,u)
+            prior=c.execute('SELECT prompt FROM conversation_turns WHERE conversation_id=? ORDER BY id DESC LIMIT 3',(cid,)).fetchall()
+            query=b.prompt+' '+ ' '.join(r['prompt'] for r in prior)
+            docs=[dict(r) for r in c.execute('SELECT * FROM documents WHERE visibility=? OR ?=1 ORDER BY id DESC LIMIT 500',('staff',int(u['role']=='admin')))]
+            matches=rank(query[:12000],docs)
+            sources=[d['id'] for d in matches]
+            answer='\n\n'.join(f"[{d['id']}] {d['title']}: {d['body'][:1200]}" for d in matches) or 'No matching authorised documents.'
+            tid=c.execute('INSERT INTO conversation_turns(conversation_id,prompt,answer,sources,created) VALUES(?,?,?,?,?)',(cid,b.prompt,answer,json.dumps(sources),m.now())).lastrowid
+            m.audit(c,u['id'],'conversation.turn',{'conversation_id':cid,'turn_id':tid,'source_ids':sources})
+        return {'id':tid,'answer':answer,'sources':sources,'mode':'local contextual retrieval'}
+
+    @m.app.delete('/api/conversations/{cid}')
+    def remove(cid:int,u=Depends(m.perm('chat'))):
+        with m.db() as c:
+            owned(c,cid,u)
+            c.execute('DELETE FROM conversations WHERE id=? AND owner=?',(cid,u['id']))
+            m.audit(c,u['id'],'conversation.deleted',{'id':cid})
+        return {'deleted':True}
