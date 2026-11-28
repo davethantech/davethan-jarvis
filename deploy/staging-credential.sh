@@ -9,7 +9,10 @@ shift
 for unit in "$@"; do
     case $unit in
         jarvis-staging.service|jarvis-staging-agent.service|jarvis-staging-delivery.service|jarvis-staging-archive.service) ;;
-        *) echo 'Unit is not a Jarvis staging service.' >&2; exit 2 ;;
+        *)
+            [[ $unit =~ ^jarvis-staging-collector@(WF02|WF08|WF09|WF10|WF11|WF12|WF13|WF14|WF16|WF17|WF18|WF19|WF20)\.service$ ]] ||
+                { echo 'Unit is not a Jarvis staging service.' >&2; exit 2; }
+            ;;
     esac
 done
 

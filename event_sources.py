@@ -10,6 +10,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from credentials import secret
+from collector_retry import retry_remote
 from operational_workflows import Event
 
 
@@ -90,11 +91,15 @@ def pull(source):
         raise ValueError('Source endpoint or credential is invalid')
     headers = {'Authorization': 'Bearer ' + token, 'Accept': 'application/json'}
     with httpx.Client(timeout=5, trust_env=False, follow_redirects=False) as client:
-        with client.stream('GET', source.url, headers=headers) as response:
-            response.raise_for_status()
-            payload = bytearray()
-            for chunk in response.iter_bytes(chunk_size=16384):
-                payload.extend(chunk)
-                if len(payload) > MAX_RESPONSE:
-                    raise ValueError('Provider response exceeds limit')
+        def fetch():
+            with client.stream('GET', source.url, headers=headers) as response:
+                response.raise_for_status()
+                result = bytearray()
+                for chunk in response.iter_bytes(chunk_size=16384):
+                    result.extend(chunk)
+                    if len(result) > MAX_RESPONSE:
+                        raise ValueError('Provider response exceeds limit')
+                return result
+
+        payload = retry_remote(fetch)
     return normalize(source, json.loads(payload))

@@ -8,7 +8,7 @@ import tempfile
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject, NumberObject
 
-from knowledge_import import parse_binary
+from knowledge_import import parse_binary, parser_command
 
 
 def stream(page, data):
@@ -55,7 +55,13 @@ def main():
         stream(page, b'q 400 0 0 200 0 0 cm /Im1 Do Q')
         output = BytesIO()
         scanned.write(output)
-        assert 'ORCHARD' in parse_binary((folder / 'image.png').read_bytes(), '.png', True)
+        raster = (folder / 'image.png').read_bytes()
+        if os.getenv('JARVIS_REQUIRE_PARSER_SANDBOX') == '1':
+            # Preserve the sandbox diagnostic for this synthetic CI fixture.
+            result = subprocess.run(parser_command('.png', True), input=raster,
+                                    stdout=subprocess.PIPE, timeout=20, check=True, env={})
+            assert b'ORCHARD' in result.stdout
+        assert 'ORCHARD' in parse_binary(raster, '.png', True)
         assert 'ORCHARD' in parse_binary(output.getvalue(), '.pdf', True)
     print('PNG and scanned PDF OCR verified; namespace required:', os.getenv('JARVIS_REQUIRE_PARSER_SANDBOX', '0'))
 

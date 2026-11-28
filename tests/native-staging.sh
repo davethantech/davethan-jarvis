@@ -3,10 +3,10 @@ set -euo pipefail
 
 sudo install -d -m 0700 /etc/jarvis-staging /etc/jarvis-staging/tls
 stage_credential() {
-    printf 'postgresql://jarvis_test:%s@127.0.0.1:5432/jarvis_staging_native' "$PGPASSWORD" |
+    printf 'postgresql://jarvis_test:%s@127.0.0.1:5432/jarvis_staging_native%s' "$PGPASSWORD" "$1" |
       sudo env JARVIS_STAGING_CONFIRM=isolated bash deploy/staging-credential.sh JARVIS_DATABASE_URL jarvis-staging.service
 }
-stage_credential
+stage_credential ''
 
 sudo openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=jarvis-staging.example.invalid \
     -addext subjectAltName=DNS:jarvis-staging.example.invalid -keyout /etc/jarvis-staging/tls/privkey.pem \
@@ -16,8 +16,10 @@ previous=$(git rev-parse HEAD)
 python_path=$(command -v python)
 sudo env JARVIS_STAGING_CONFIRM=isolated JARVIS_STAGING_PYTHON="$python_path" JARVIS_STAGING_SKIP_PACKAGES=1 \
     bash deploy/staging-bootstrap.sh "$PWD" "$previous" jarvis-staging.example.invalid
-stage_credential
+stage_credential '?application_name=fixture-rotated'
 sudo test -s /etc/jarvis-staging/credentials/JARVIS_DATABASE_URL.previous.cred
+sudo systemd-creds decrypt --name=JARVIS_DATABASE_URL /etc/jarvis-staging/credentials/JARVIS_DATABASE_URL.cred - |
+    python -c 'import sys; assert sys.stdin.read().endswith("?application_name=fixture-rotated")'
 tree=$(git rev-parse HEAD^{tree})
 next=$(printf 'Synthetic staging release\n' | git -c user.name='CI fixture' \
     -c user.email='fixture@test.invalid' commit-tree "$tree" -p "$previous")
@@ -29,6 +31,7 @@ sudo systemd-analyze verify /etc/systemd/system/jarvis-staging-agent.service \
     /etc/systemd/system/jarvis-staging-delivery.service /etc/systemd/system/jarvis-staging-delivery.timer \
     /etc/systemd/system/jarvis-staging-archive.service /etc/systemd/system/jarvis-staging-archive.timer
 sudo systemctl start jarvis-staging-delivery.service
+sudo env JARVIS_STAGING_CONFIRM=isolated bash deploy/staging-preflight.sh
 
 curl --fail --silent --show-error --noproxy '*' \
     --resolve jarvis-staging.example.invalid:443:127.0.0.1 \

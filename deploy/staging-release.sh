@@ -58,7 +58,8 @@ esac
 
 install -m 0644 "$release/deploy/$unit" "/etc/systemd/system/$unit"
 for worker in jarvis-staging-agent.service jarvis-staging-delivery.service jarvis-staging-delivery.timer \
-        jarvis-staging-archive.service jarvis-staging-archive.timer; do
+        jarvis-staging-archive.service jarvis-staging-archive.timer \
+        jarvis-staging-collector@.service jarvis-staging-collector@.timer; do
     if [[ -f $release/deploy/$worker ]]; then
         install -m 0644 "$release/deploy/$worker" "/etc/systemd/system/$worker"
     fi

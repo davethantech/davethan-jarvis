@@ -27,6 +27,7 @@ Use a dedicated Ubuntu 24.04 LTS host with the proposed 4 vCPU, 16 GB RAM and 16
   sudo env JARVIS_STAGING_CONFIRM=isolated bash deploy/staging-bootstrap.sh \
     "$PWD" "$(git rev-parse HEAD)" jarvis-staging.davethan.tech
   sudo systemctl status jarvis-staging.service
+  sudo env JARVIS_STAGING_CONFIRM=isolated bash deploy/staging-preflight.sh
   ```
 
   The bootstrap installs Ubuntu packages, uses Python 3.12, configures the dedicated Nginx site and starts Jarvis. Keep a root-owned `0600` app environment file. The credential helper encrypts and verifies each value before switching the file, retains one prior encrypted copy and never restarts a service by itself. Restart only the named staging units after coordinated rotation. Roll back a credential by restoring its known-good encrypted file and verifying it with `systemd-creds decrypt` before restart. Use the [audit rotation procedure](AUDIT.md) for historical signing keys.
@@ -55,7 +56,7 @@ Use a dedicated Ubuntu 24.04 LTS host with the proposed 4 vCPU, 16 GB RAM and 16
   sudo journalctl -u jarvis-staging-agent.service -u jarvis-staging-archive.service -n 40
   ```
 
-  Configure `JARVIS_DOCUMENT_OCR_ENABLED=1` only after the preflight. Archive only to the approved independent Object Lock bucket. Set provider settings from [the provider guide](PROVIDER_TESTING.md), then review statuses and retries in **Operations health**.
+  Configure `JARVIS_DOCUMENT_OCR_ENABLED=1` only after the preflight. Archive only to the approved independent Object Lock bucket. Set provider settings from [the provider guide](PROVIDER_TESTING.md), then review statuses and retries in **Operations health**. For each mapped feed, save its config under `/etc/jarvis-staging/sources/WFXX.json` and load its token and the n8n sender credential into the matching collector unit. Enable an instance with `sudo systemctl enable --now jarvis-staging-collector@WF02.timer` after validating its mapping. Use a systemd timer drop-in to adjust polling intervals where needed.
 
 - [ ] Rehearse backup, restore and rollback. Define libpq services `jarvis_staging_acme` and `jarvis_staging_restore_acme` pointing to the intended source and a fresh isolated restore database. Run with the staging backup identity and its private directory:
 

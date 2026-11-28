@@ -12,7 +12,8 @@ hostname=$3
 
 if [[ ${JARVIS_STAGING_SKIP_PACKAGES:-} != 1 ]]; then
     apt-get update
-    apt-get install -y nginx python3.12-venv postgresql-client-16 bubblewrap poppler-utils tesseract-ocr tesseract-ocr-eng
+    apt-get install -y ca-certificates curl git iproute2 nginx openssl python3.12-venv \
+        postgresql-client-16 bubblewrap poppler-utils tesseract-ocr tesseract-ocr-eng
 fi
 id jarvis-staging >/dev/null 2>&1 || useradd --system --user-group --no-create-home jarvis-staging
 install -d -m 0700 /etc/jarvis-staging

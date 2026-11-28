@@ -4,10 +4,10 @@ from datetime import datetime, timezone
 import hashlib
 import socket
 import ssl
-import time
 from urllib.parse import urlsplit
 
 import httpx
+from collector_retry import retry_remote
 
 from github_activity import activity, failed_runs
 from integrations import config, enabled, mail_preview
@@ -69,6 +69,7 @@ def collect(source, source_file=False):
     url = urlsplit(base)
     if (url.scheme != 'https' or url.hostname != host or url.username or url.password
         or url.query or url.fragment or url.path not in {'', '/'}
+        or url.port not in {None, 443}
         or len(token) < 24 or not token.isascii()):
         raise ValueError('Configure an approved staging n8n endpoint and event credential')
     if source_file:
@@ -77,20 +78,13 @@ def collect(source, source_file=False):
     else:
         workflow, events = normalized(source)
     with httpx.Client(timeout=10, trust_env=False, follow_redirects=False) as client:
+        def submit(event):
+            response = client.post(base.rstrip('/') + '/webhook/jarvis-' + workflow,
+                                   headers={'Authorization': 'Bearer ' + token}, json=event)
+            response.raise_for_status()
+
         for event in events:
-            for attempt in range(3):
-                try:
-                    response = client.post(base.rstrip('/') + '/webhook/jarvis-' + workflow,
-                                           headers={'Authorization': 'Bearer ' + token}, json=event)
-                    response.raise_for_status()
-                    break
-                except httpx.HTTPStatusError as error:
-                    if attempt == 2 or error.response.status_code not in {429, 500, 502, 503, 504}:
-                        raise
-                except httpx.TransportError:
-                    if attempt == 2:
-                        raise
-                time.sleep(2**attempt)
+            retry_remote(lambda: submit(event))
     return len(events)
 
 
