@@ -28,6 +28,8 @@ See [Persistence](docs/PERSISTENCE.md) for PostgreSQL setup and [Vector retrieva
 
 Open **Conversations** in the dashboard to create, reopen, or delete a private thread. Each new turn uses the current prompt and up to three prior prompts for local document retrieval. The **Assistant** page retains its single-turn chat and browser voice controls.
 
+Administrators can use **Agent Profiles** to run departmental summaries and explicitly select a tool. Record summaries are scoped to the selected department, knowledge lookup uses staff documents, and review requests enter the approval queue for a human decision.
+
 ## Optional hosted AI
 
 Disabled by default. Set `JARVIS_AI_ENABLED=1`, `OPENAI_API_KEY`, and `OPENAI_MODEL` only in an isolated environment with an authorised API project and spending limits. User prompts are sent to the provider; company documents are not. No model tool access. Live API calls have not been tested. Local mode performs keyword retrieval with document visibility filters, not semantic RAG. Do not enter confidential data. The provider adapter is not a production quota system.
