@@ -1,10 +1,26 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
+from pathlib import Path
+import time
 
 import pytest
 
 from test_app import clients
 from windows_companion import allowed_origin, confirm_and_run
+import windows_companion
+
+
+def test_stream_uses_saved_personality_with_citations(clients):
+    admin, employee = clients
+    text = 'Water every week. ' * 80
+    doc = admin.post('/api/documents', json={'title': 'Orchid guide', 'body': text, 'visibility': 'staff'}).json()['id']
+    employee.put('/api/assistant/preferences', json={'mode': 'executive'})
+    cid = employee.post('/api/conversations', json={'title': 'Executive'}).json()['id']
+    with employee.stream('POST', f'/api/conversations/{cid}/stream', json={'prompt': 'orchid'}) as response:
+        events = [json.loads(line) for line in response.iter_lines()]
+    assert events[0]['text'].startswith('Executive summary.')
+    assert len(events[1]['text']) < len(text)
+    assert events[-1]['sources'] == [doc]
 
 
 def test_stream_preserves_owner_scope_and_existing_history(clients):
@@ -70,6 +86,38 @@ def test_desktop_only_one_concurrent_claim(clients, monkeypatch):
     result = {'claim': claim, 'result': 'failed'}
     assert admin.post(path + '/result', json=result).status_code == 200
     assert admin.post(path + '/result', json=result).status_code == 404
+
+
+def test_expired_desktop_requests_cannot_launch(clients, monkeypatch):
+    admin, _ = clients
+    monkeypatch.setenv('JARVIS_DESKTOP_ENABLED', '1')
+    path = '/api/assistant/desktop'
+    request = admin.post(path, json={'action': 'calculator'}).json()
+    monkeypatch.setattr(time, 'time', lambda: request['expires'] + 1)
+    assert admin.get(path).json() == []
+    assert admin.post(f"{path}/{request['id']}/claim").status_code == 404
+
+
+def test_local_launcher_maps_only_fixed_windows_targets(monkeypatch):
+    from types import SimpleNamespace
+
+    started = []
+    monkeypatch.setattr(windows_companion.sys, 'platform', 'win32')
+
+    def system_directory(buffer, size):
+        buffer.value = str(Path('fixture') / 'system')
+        return len(buffer.value)
+
+    kernel = SimpleNamespace(GetSystemDirectoryW=system_directory)
+    monkeypatch.setattr(windows_companion.ctypes, 'windll', SimpleNamespace(kernel32=kernel), raising=False)
+    monkeypatch.setattr(windows_companion.os, 'startfile', started.append, raising=False)
+    monkeypatch.setattr(windows_companion.subprocess, 'Popen',
+                        lambda command, shell: started.append((command, shell)))
+    windows_companion.launch_local('calculator')
+    windows_companion.launch_local('windows_settings')
+    with pytest.raises(RuntimeError):
+        windows_companion.launch_local('arbitrary')
+    assert started == [([str(Path('fixture') / 'system' / 'calc.exe')], False), 'ms-settings:']
 
 
 def test_windows_companion_rejects_unapproved_origins():

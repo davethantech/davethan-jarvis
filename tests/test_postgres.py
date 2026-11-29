@@ -97,6 +97,10 @@ def test_postgres_rag_and_conversation_routes(monkeypatch):
                     assert turn.status_code == 200
                     assert turn.json()['sources'] == [document_id]
                 assert len(client.get(path).json()) == 2
+                assert client.put('/api/assistant/preferences', json={'mode': 'conversational'}).status_code == 200
+                stream = client.post(path + '/stream', json={'prompt': 'Tell me more'})
+                assert stream.status_code == 200
+                assert 'authorised sources.' in stream.text
                 assert client.delete(path).status_code == 200
                 assert client.get(path).status_code == 404
                 report_path = '/api/automation/reports/WF01'
@@ -117,5 +121,15 @@ def test_postgres_rag_and_conversation_routes(monkeypatch):
                 job = agent_queue.claim(m, now)
                 assert job['id'] == created.json()['id']
                 assert agent_queue.finish(m, job, {'status': 'completed'}, now)
+                monkeypatch.setenv('JARVIS_DESKTOP_ENABLED', '1')
+                pending = client.post('/api/assistant/desktop', json={'action': 'calculator'})
+                assert pending.status_code == 201
+                target = f"/api/assistant/desktop/{pending.json()['id']}"
+                claim = client.post(target + '/claim')
+                assert claim.status_code == 200
+                assert client.post(target + '/claim').status_code == 404
+                assert client.post(target + '/result', json={
+                    'claim': claim.json()['claim'], 'result': 'failed',
+                }).status_code == 200
         finally:
             control.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(schema)))

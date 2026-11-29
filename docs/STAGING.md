@@ -80,3 +80,5 @@ Use a dedicated Ubuntu 24.04 LTS host with the proposed 4 vCPU, 16 GB RAM and 16
   Run from the active release directory or install the application modules in the acceptance environment. Omit unused provider options. Full mode submits one synthetic event and one read-only agent job, verifies audit continuity and checks fresh archive, backup and recovery markers. Independently exercise the enabled external delivery destinations and test accounts, physical microphone, host firewall, TLS renewal, backup retention and recovery/latency targets.
 
 CI exercises the native Jarvis bootstrap, encrypted credential replacement, HTTPS and versioned rollback on disposable Ubuntu. It uses synthetic PostgreSQL restore, workflows and worker crashes. Real providers, real Object Lock and assigned-host acceptance require their isolated configuration.
+
+For the optional assistant features and exact companion command, follow [personal assistant acceptance](PERSONAL_ASSISTANT.md). The staging runner has a `--personal` flag for its authenticated stream and manifest checks.

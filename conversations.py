@@ -54,7 +54,7 @@ def install(m):
     def turn(cid:int,b:Turn,u=Depends(m.perm('chat'))):
         return record_turn(cid, b, u)[0]
 
-    def record_turn(cid, b, u):
+    def record_turn(cid, b, u, personal=False):
         with m.db() as c:
             owned(c, cid, u, writing=True)
             prior=c.execute('SELECT prompt FROM conversation_turns WHERE conversation_id=? ORDER BY id DESC LIMIT 3',(cid,)).fetchall()
@@ -62,9 +62,24 @@ def install(m):
             docs=[dict(r) for r in c.execute('SELECT * FROM documents WHERE visibility=? OR ?=1 ORDER BY id DESC LIMIT 500',('staff',int(u['role']=='admin')))]
             matches=rank(query[:12000],docs)
             sources=[d['id'] for d in matches]
-            blocks=[f"[{d['id']}] {d['title']}: {d['body'][:1200]}" for d in matches]
+            style = 'focused'
+            if personal:
+                saved = c.execute('SELECT preferences FROM assistant_preferences WHERE owner=?', (u['id'],)).fetchone()
+                if saved:
+                    style = json.loads(saved['preferences']).get('mode', 'focused')
+            limit = 360 if style == 'executive' else 1200
+            blocks = []
+            for source in matches:
+                excerpt = source['body'][:limit]
+                if style == 'executive' and len(source['body']) > limit:
+                    excerpt += '…'
+                blocks.append(f"[{source['id']}] {source['title']}: {excerpt}")
             if not blocks:
                 blocks=['No matching authorised documents.']
+            elif style == 'executive':
+                blocks.insert(0, f'Executive summary. {len(sources)} authorised sources.')
+            elif style == 'conversational':
+                blocks.insert(0, 'Here is what I found in your authorised sources.')
             answer='\n\n'.join(blocks)
             tid=c.execute('INSERT INTO conversation_turns(conversation_id,prompt,answer,sources,created) VALUES(?,?,?,?,?)',(cid,b.prompt,answer,json.dumps(sources),m.now())).lastrowid
             m.audit(c,u['id'],'conversation.turn',{'conversation_id':cid,'turn_id':tid,'source_ids':sources})
@@ -72,7 +87,7 @@ def install(m):
 
     @m.app.post('/api/conversations/{cid}/stream')
     def stream(cid:int,b:Turn,u=Depends(m.perm('chat'))):
-        result, blocks = record_turn(cid, b, u)
+        result, blocks = record_turn(cid, b, u, personal=True)
 
         def events():
             for index, block in enumerate(blocks):

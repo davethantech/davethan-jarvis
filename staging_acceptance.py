@@ -36,7 +36,7 @@ def run(jarvis, n8n, verify, full=False, providers=(), personal=False):
 
         require(get('/api/health')['status'] == 'ok', 'Jarvis HTTPS and database health')
         require(client.get(n8n + '/healthz/readiness').is_success, 'n8n HTTPS readiness')
-        if not full:
+        if not full and not personal:
             return
         logged = client.post(jarvis + '/api/login', json={
             'email': secret('JARVIS_ACCEPTANCE_EMAIL'), 'password': secret('JARVIS_ACCEPTANCE_PASSWORD'),
@@ -57,6 +57,8 @@ def run(jarvis, n8n, verify, full=False, providers=(), personal=False):
                 require(types and types[0] == 'text' and types[-1] == 'done', 'Authenticated conversation stream')
             finally:
                 client.delete(path, headers=csrf).raise_for_status()
+        if not full:
+            return
         for provider in providers:
             get({'github': '/api/github/activity', 'mail': '/api/mail/preview'}[provider])
             require(True, provider + ' read-only provider check')
@@ -90,7 +92,7 @@ def run(jarvis, n8n, verify, full=False, providers=(), personal=False):
 def main():
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument('--full', action='store_true')
-    options.add_argument('--personal', action='store_true', help='Check assistant streaming in addition to full acceptance')
+    options.add_argument('--personal', action='store_true', help='Check authenticated assistant streaming')
     options.add_argument('--provider', choices=['github', 'mail'], action='append', default=[])
     args = options.parse_args()
     if os.getenv('JARVIS_STAGING_CONFIRM') != 'isolated':
@@ -102,7 +104,7 @@ def main():
     ca = os.getenv('JARVIS_ACCEPTANCE_CA_FILE')
     try:
         run(jarvis, n8n, ssl.create_default_context(cafile=ca) if ca else True,
-            args.full or args.personal, args.provider, args.personal)
+            args.full, args.provider, args.personal)
     except httpx.HTTPError as error:
         kind = type(error).__name__
         raise SystemExit(f'Acceptance stopped at an HTTP check ({kind}).') from None

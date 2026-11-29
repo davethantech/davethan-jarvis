@@ -96,7 +96,7 @@ function personalAssistantPage(container) {
         if (recognition) {
             const current = recognition;
             recognition = null;
-            current.abort();
+            try { current.abort(); } catch { /* An ended recognizer has nothing to cancel. */ }
         }
         if (active) {
             send.disabled = false;
@@ -330,7 +330,9 @@ function personalAssistantPage(container) {
             preview.hidden = false;
             analyze.hidden = !screenOcr;
             screenInfo.hidden = false;
-            screenInfo.textContent = 'Local screen preview only. No images are uploaded.';
+            screenInfo.textContent = screenOcr
+                ? 'Screen preview is local until you explicitly send one frame for text extraction.'
+                : 'Local screen preview only. No images are uploaded.';
             screenButton.textContent = 'Stop screen preview';
         } catch {
             stopScreen();
@@ -368,7 +370,7 @@ function personalAssistantPage(container) {
                 if (!due && !preferences.speak_alerts) return;
                 const summary = await api('briefing');
                 if (!active || document.hidden || notificationTimer === null || request || recognition || speaking) return;
-                if (due) {
+                if (due && localStorage.getItem(key) !== today) {
                     localStorage.setItem(key, today);
                     await briefing(summary);
                 } else if (preferences.speak_alerts && typeof summary.pending_approvals === 'number' &&
@@ -470,7 +472,12 @@ function personalAssistantPage(container) {
         alerts.checked = saved.speak_alerts;
         desktop.hidden = !capabilities.desktop;
         screenOcr = capabilities.screen_ocr;
-        if (display) analyze.hidden = !screenOcr;
+        if (display) {
+            analyze.hidden = !screenOcr;
+            screenInfo.textContent = screenOcr
+                ? 'Screen preview is local until you explicitly send one frame for text extraction.'
+                : 'Local screen preview only. No images are uploaded.';
+        }
         voices();
         for (const item of threads) addThread(item.id, item.title);
     }).catch(error => { if (active) showError(error); });

@@ -38,3 +38,27 @@ def test_runner_exercises_configured_paths_without_following_redirects(monkeypat
     events = [request for request in requested if request.url.path.startswith('/webhook/')]
     assert len(events) == 2
     assert events[0].content == events[1].content
+
+
+def test_personal_mode_streams_and_removes_only_its_synthetic_thread(monkeypatch):
+    original = httpx.Client
+    called = []
+
+    def mock(request):
+        route = request.url.path
+        called.append((request.method, route))
+        if route.endswith('/stream'):
+            return httpx.Response(200, content=b'{"type":"text"}\n{"type":"done"}\n')
+        results = {
+            '/api/health': {'status': 'ok'}, '/healthz/readiness': {}, '/api/login': {'csrf': 'fixture'},
+            '/api/me': {'role': 'admin'}, '/manifest.webmanifest': {'display': 'standalone'},
+            '/api/assistant/preferences': {'mode': 'focused'}, '/api/conversations': {'id': 7},
+            '/api/conversations/7': {},
+        }
+        return httpx.Response(200, json=results[route])
+
+    monkeypatch.setattr(staging_acceptance.httpx, 'Client', lambda **kwargs:
+                        original(transport=httpx.MockTransport(mock), **kwargs))
+    staging_acceptance.run('https://stage.test.invalid', 'https://n8n.test.invalid', True, personal=True)
+    assert called[-1] == ('DELETE', '/api/conversations/7')
+    assert not any(route.startswith('/webhook/') for _, route in called)

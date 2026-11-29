@@ -1,4 +1,5 @@
 """Disposable Chromium acceptance checks, with browser speech APIs simulated."""
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import secrets
@@ -107,6 +108,7 @@ def exercise(origin, password):
         page.get_by_text('Voice and privacy preferences', exact=True).click()
         page.get_by_label('Assistant mode').select_option('executive')
         page.get_by_label('Speak replies as passages arrive').check()
+        page.get_by_label('Daily briefing after 08:00 local time').check()
         page.get_by_role('button', name='Save preferences').click()
         expect(page.get_by_role('status')).to_have_text('Preferences saved')
         page.evaluate("window.fixtureTranscript = 'Hey Jarvis, orchard'; window.fixtureRecognitionFailure = false")
@@ -120,8 +122,34 @@ def exercise(origin, password):
         page.get_by_role('button', name='Interrupt').click()
         expect(page.get_by_role('status')).to_have_text('Interrupted')
         assert page.evaluate('window.fixtureCancelled') > 0
-        page.get_by_role('button', name='Read executive briefing').click()
+        page.evaluate("""() => {
+            const original = window.fetch;
+            window.fixtureAbort = false;
+            window.fetch = (url, options) => {
+                if (!String(url).endsWith('/stream') || !String(options?.body).includes('Hold fixture')) {
+                    return original(url, options);
+                }
+                return Promise.resolve(new Response(new ReadableStream({
+                    start(controller) {
+                        controller.enqueue(new TextEncoder().encode(
+                            JSON.stringify({type: 'text', text: 'Partial fixture'}) + '\\n'));
+                        options.signal.addEventListener('abort', () => {
+                            window.fixtureAbort = true;
+                            controller.error(new DOMException('Interrupted', 'AbortError'));
+                        }, {once: true});
+                    }
+                })));
+            };
+        }""")
+        page.get_by_label('Message', exact=True).fill('Hold fixture')
+        page.get_by_role('button', name='Send', exact=True).click()
+        expect(page.get_by_text('Partial fixture', exact=True)).to_be_visible()
+        page.get_by_role('button', name='Interrupt').click()
+        assert page.evaluate('window.fixtureAbort')
+        page.clock.set_fixed_time(datetime(2026, 11, 29, 9, tzinfo=timezone.utc))
+        page.get_by_role('button', name='Enable spoken updates in this tab').click()
         expect(page.get_by_text('Executive briefing.', exact=False)).to_be_visible()
+        assert any('Executive briefing.' in spoken for spoken in page.evaluate('window.fixtureSpoken'))
         page.evaluate("""() => {
             Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', { configurable: true, value() {
                 const canvas = document.createElement('canvas');
