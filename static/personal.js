@@ -73,7 +73,18 @@ function personalAssistantPage(container) {
     let notificationTimer = null;
     let speaking = 0;
     let speechEpoch = 0;
-    let priorApprovals = null;
+    let priorInbox = null;
+    const inbox = el('p');
+    inbox.setAttribute('aria-live', 'polite');
+
+    async function refreshInbox() {
+        const counts = await api('assistant/inbox');
+        if (!active) return counts;
+        const approvals = counts.pending_approvals;
+        inbox.textContent = 'Desktop requests: ' + counts.desktop_requests +
+            (approvals == null ? '' : ' · Pending approvals: ' + approvals);
+        return counts;
+    }
     let screenOcr = false;
     let briefingCheck = false;
     let preferences = {mode: 'focused', voice: '', speech_rate: 1, speak_replies: false, daily_briefing: false, speak_alerts: false};
@@ -213,6 +224,7 @@ function personalAssistantPage(container) {
     };
 
     function listen(wakeOnly) {
+        stopHosted();
         const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
         if (!Speech) return state('idle', 'Speech recognition is unavailable');
         interrupt();
@@ -361,23 +373,25 @@ function personalAssistantPage(container) {
         if (!preferences.daily_briefing && !preferences.speak_alerts) return state('idle', 'Choose spoken updates in preferences first');
         if (!window.speechSynthesis) return state('idle', 'Speech playback is unavailable');
         const tick = async () => {
-            if (!active || document.hidden || request || recognition || speaking || briefingCheck) return;
+            if (!active || document.hidden || request || recognition || hostedSession || speaking || briefingCheck) return;
             briefingCheck = true;
             try {
                 const today = new Date().toLocaleDateString('en-CA');
                 const key = 'jarvis-briefing-day:' + account.id;
                 const due = preferences.daily_briefing && new Date().getHours() >= 8 && localStorage.getItem(key) !== today;
                 if (!due && !preferences.speak_alerts) return;
-                const summary = await api('briefing');
-                if (!active || document.hidden || notificationTimer === null || request || recognition || speaking) return;
+                const [counts, summary] = await Promise.all([refreshInbox(), due ? api('briefing') : null]);
+                if (!active || document.hidden || notificationTimer === null || request || recognition || hostedSession || speaking) return;
                 if (due && localStorage.getItem(key) !== today) {
                     localStorage.setItem(key, today);
                     await briefing(summary);
-                } else if (preferences.speak_alerts && typeof summary.pending_approvals === 'number' &&
-                    priorApprovals !== null && summary.pending_approvals > priorApprovals) {
-                    speak('New items are awaiting your approval.');
+                } else if (preferences.speak_alerts && priorInbox) {
+                    const messages = [];
+                    if (counts.pending_approvals > priorInbox.pending_approvals) messages.push('New items are awaiting your approval.');
+                    if (counts.desktop_requests > priorInbox.desktop_requests) messages.push('A desktop action is ready for local review.');
+                    if (messages.length) speak(messages.join(' '));
                 }
-                priorApprovals = summary.pending_approvals;
+                priorInbox = counts;
             } catch (error) {
                 if (active) showError(error);
             } finally {
@@ -389,7 +403,8 @@ function personalAssistantPage(container) {
         tick();
     });
     extras.append(assistantButton('Read executive briefing', () => briefing().catch(showError)), notify, screenButton);
-    view.append(extras, screenInfo, preview, analyze);
+    view.append(extras, inbox, screenInfo, preview, analyze);
+    refreshInbox().then(counts => { priorInbox = counts; }).catch(showError);
 
     const settings = el('details');
     settings.append(el('summary', 'Voice and privacy preferences'));
@@ -436,17 +451,156 @@ function personalAssistantPage(container) {
     const desktop = el('details');
     desktop.hidden = true;
     desktop.append(el('summary', 'Windows companion'));
-    const [desktopLabel, action] = assistantSelect('Desktop action', [['calculator', 'Open Calculator'], ['windows_settings', 'Open Windows Settings']]);
+    const [desktopLabel, action] = assistantSelect('Desktop action', [['calculator', 'Open Calculator'], ['windows_settings', 'Open Windows Settings'], ['notepad', 'Open Notepad'], ['display_settings', 'Open Display Settings']]);
     desktop.append(desktopLabel, assistantButton('Request desktop action', async () => {
         try {
             await api('assistant/desktop', 'POST', {action: action.value});
             state('idle', 'Request queued for two minutes. Confirm locally in the companion.');
+            await refreshInbox();
         } catch (error) { showError(error); }
     }));
     view.append(desktop);
 
+    const hosted = el('details');
+    hosted.className = 'assistant-setup';
+    hosted.append(el('summary', 'Assistant setup'));
+    hosted.append(el('p', 'Start with text or choose a voice mode. Microphone and screen access each require your permission.'));
+    const hostedAvailability = el('p', 'Checking hosted voice availability');
+    hosted.append(hostedAvailability);
+    const hostedControls = el('div');
+    hostedControls.hidden = true;
+    hosted.append(hostedControls);
+    hostedControls.append(el('p', 'Choose a voice and style, then start and allow your microphone. Audio goes directly to the voice provider until you stop or leave this page.'));
+    const [hostedVoiceLabel, hostedVoice] = assistantSelect('Hosted voice', [['marin', 'Marin'], ['cedar', 'Cedar'], ['alloy', 'Alloy']]);
+    const [hostedModeLabel, hostedMode] = assistantSelect('Conversation style', [['focused', 'Focused'], ['executive', 'Executive'], ['friendly', 'Friendly']]);
+    const playback = el('audio');
+    playback.autoplay = true;
+    let hostedSession = null;
+    const hostedEndpoint = 'assistant/hosted-voice/';
+    const csrf = account.csrf;
+
+    async function releaseGrant(grant) {
+        try {
+            await fetch('/api/' + hostedEndpoint + 'close', {
+                method: 'POST', keepalive: true,
+                headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
+                body: JSON.stringify({grant}),
+            });
+        } catch { /* The server expires the lease if the client disconnects. */ }
+    }
+
+    function stopHosted(message) {
+        const session = hostedSession;
+        hostedSession = null;
+        if (!session) return;
+        clearTimeout(session.timer);
+        session.stream?.getTracks().forEach(track => track.stop());
+        session.peer?.close();
+        playback.srcObject = null;
+        hostedStart.disabled = false;
+        hostedStop.disabled = true;
+        hostedInterrupt.disabled = true;
+        if (session.grant) void releaseGrant(session.grant);
+        if (message) state('idle', message);
+    }
+
+    const hostedStart = assistantButton('Start hosted voice', async () => {
+        if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
+            return state('idle', 'Hosted voice needs a secure browser with WebRTC');
+        }
+        interrupt();
+        const session = {peer: null, stream: null, grant: null, timer: null};
+        hostedSession = session;
+        hostedStart.disabled = true;
+        hostedStop.disabled = false;
+        state('listening', 'Waiting for microphone permission');
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({
+                audio: {echoCancellation: true, noiseSuppression: true}, video: false,
+            });
+            if (hostedSession !== session) {
+                stream.getTracks().forEach(track => track.stop());
+                return;
+            }
+            session.stream = stream;
+            state('listening', 'Connecting hosted voice');
+            const peer = session.peer = new RTCPeerConnection();
+            peer.ontrack = event => {
+                if (hostedSession === session) {
+                    playback.srcObject = event.streams[0] || new MediaStream([event.track]);
+                    playback.play().catch(() => {
+                        if (hostedSession === session) {
+                            playback.controls = true;
+                            state('idle', 'Press play to enable hosted audio');
+                        }
+                    });
+                }
+            };
+            peer.onconnectionstatechange = () => {
+                if (hostedSession === session && peer.connectionState === 'failed') {
+                    stopHosted('Hosted voice connection ended');
+                }
+            };
+            for (const track of stream.getAudioTracks()) {
+                track.onended = () => {
+                    if (hostedSession === session) stopHosted('Microphone access ended');
+                };
+                peer.addTrack(track, stream);
+            }
+            const events = session.events = peer.createDataChannel('oai-events');
+            events.onopen = () => {
+                if (hostedSession === session) {
+                    hostedInterrupt.disabled = false;
+                    state('listening', 'Hosted microphone active');
+                }
+            };
+            events.onmessage = event => {
+                if (hostedSession !== session) return;
+                let data;
+                try { data = JSON.parse(event.data); } catch { return; }
+                if (data?.type === 'output_audio_buffer.started') state('speaking', 'Jarvis is speaking');
+                if (['input_audio_buffer.speech_started', 'output_audio_buffer.stopped',
+                    'output_audio_buffer.cleared'].includes(data?.type)) state('listening', 'Hosted microphone active');
+            };
+            const offer = await peer.createOffer();
+            await peer.setLocalDescription(offer);
+            if (hostedSession !== session) return;
+            const {grant} = await api(hostedEndpoint + 'grant', 'POST', {
+                consent: true, voice: hostedVoice.value, personality: hostedMode.value,
+            });
+            if (hostedSession !== session) return void releaseGrant(grant);
+            session.grant = grant;
+            const {sdp, seconds} = await api(hostedEndpoint + 'offer', 'POST', {grant, sdp: peer.localDescription.sdp});
+            if (hostedSession !== session) return;
+            session.timer = setTimeout(() => stopHosted('Hosted voice time limit reached'), seconds * 1000);
+            await peer.setRemoteDescription({type: 'answer', sdp});
+        } catch (error) {
+            if (hostedSession === session) {
+                stopHosted('Hosted voice could not start');
+                showError(error);
+            }
+        }
+    });
+    const hostedStop = assistantButton('Stop hosted voice', () => stopHosted('Hosted microphone off'));
+    const hostedInterrupt = assistantButton('Interrupt hosted reply', () => {
+        const events = hostedSession?.events;
+        if (events?.readyState !== 'open') return;
+        events.send(JSON.stringify({type: 'response.cancel'}));
+        events.send(JSON.stringify({type: 'output_audio_buffer.clear'}));
+        state('listening', 'Hosted microphone active');
+    });
+    hostedStop.disabled = hostedInterrupt.disabled = true;
+    hostedControls.append(hostedVoiceLabel, hostedModeLabel, hostedStart, hostedStop, hostedInterrupt, playback);
+    view.append(hosted);
+    api('assistant/hosted-voice').then(result => {
+        if (!active) return;
+        hostedControls.hidden = !result.enabled;
+        hostedAvailability.textContent = result.enabled ? 'Hosted voice is ready' : 'Hosted voice is disabled on this server';
+    }).catch(() => { hostedAvailability.textContent = 'Hosted voice availability could not be checked'; });
+
     function hidden() {
         if (!document.hidden) return;
+        stopHosted('Hosted microphone off');
         interrupt();
         thread.disabled = false;
         stopScreen();
@@ -454,6 +608,7 @@ function personalAssistantPage(container) {
     document.addEventListener('visibilitychange', hidden);
     disposeAssistant = () => {
         active = false;
+        stopHosted();
         interrupt();
         stopScreen();
         clearInterval(notificationTimer);

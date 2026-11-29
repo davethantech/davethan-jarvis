@@ -54,6 +54,8 @@ def test_personal_mode_streams_and_removes_only_its_synthetic_thread(monkeypatch
             '/api/me': {'role': 'admin'}, '/manifest.webmanifest': {'display': 'standalone'},
             '/api/assistant/preferences': {'mode': 'focused'}, '/api/conversations': {'id': 7},
             '/api/conversations/7': {},
+            '/api/assistant/hosted-voice': {'enabled': False},
+            '/api/assistant/inbox': {'desktop_requests': 0, 'pending_approvals': None},
         }
         return httpx.Response(200, json=results[route])
 

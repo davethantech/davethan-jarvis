@@ -9,7 +9,10 @@ from pydantic import BaseModel, Field
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError, InvalidHashError
 from datetime import datetime, timezone
+import asyncio
+import logging
 import audit_integrity
+import hosted_voice
 from credentials import secret
 
 ROOT=Path(__file__).parent
@@ -18,7 +21,21 @@ ph=PasswordHasher()
 @asynccontextmanager
 async def lifespan(app):
     init()
-    yield
+
+    async def expire_voice_leases():
+        while True:
+            try:
+                await asyncio.to_thread(hosted_voice.sweep, sys.modules[__name__])
+            except Exception:
+                logging.getLogger(__name__).error('Hosted voice lease sweep failed')
+            await asyncio.sleep(5)
+
+    sweep = asyncio.create_task(expire_voice_leases())
+    try:
+        yield
+    finally:
+        sweep.cancel()
+        await asyncio.gather(sweep, return_exceptions=True)
 app=FastAPI(lifespan=lifespan,title='Davethan Jarvis isolated pilot',version='0.4.0-dev',docs_url=None,redoc_url=None,openapi_url=None)
 if hosts := os.getenv('JARVIS_ALLOWED_HOSTS', '').strip():
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=[host.strip() for host in hosts.split(',')])
@@ -265,6 +282,7 @@ import workflow_delivery
 workflow_delivery.install(sys.modules[__name__])
 import personal_assistant
 personal_assistant.install(sys.modules[__name__])
+hosted_voice.install(sys.modules[__name__])
 if __name__=='__main__':
     import argparse,getpass
     p=argparse.ArgumentParser();p.add_argument('email');p.add_argument('--role',default='admin');a=p.parse_args();bootstrap(a.email,getpass.getpass('New password (14+ characters): '),a.role)

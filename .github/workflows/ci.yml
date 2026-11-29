@@ -41,6 +41,20 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m pytest -q tests/test_personal_assistant.py
       - run: python -m windows_companion --help
+      - shell: powershell
+        run: |
+          $token = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path deploy/windows-companion-tray.ps1).Path, [ref]$token, [ref]$errors)
+          if ($errors.Count) { throw ($errors | Out-String) }
+          $python = (Get-Command python.exe).Source
+          & deploy/install-windows-companion.ps1 -Origin https://staging.example.test -ApprovedHost staging.example.test -Python $python -ValidateOnly
+          $rejected = $false
+          try {
+            & deploy/install-windows-companion.ps1 -Origin https://wrong.example.test -ApprovedHost staging.example.test -Python $python -ValidateOnly
+          } catch { $rejected = $true }
+          if (!$rejected) { throw 'Unexpected origin accepted' }
 
   browser:
     runs-on: ubuntu-latest

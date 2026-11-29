@@ -16,7 +16,7 @@ def test_postgres_migrations_and_insert(monkeypatch):
         p.migrate(c)
     with p.connect('unused') as c:
         p.migrate(c)
-        assert [r[0] for r in c.execute('SELECT version FROM schema_migrations ORDER BY version')]==[1,2,3,4,5,6,7,8,9,10,11,12]
+        assert [r[0] for r in c.execute('SELECT version FROM schema_migrations ORDER BY version')]==[1,2,3,4,5,6,7,8,9,10,11,12,13]
         row=c.execute("INSERT INTO documents(title,body,visibility,created) VALUES(?,?,?,?)",('example','sample','staff','test'))
         assert row.lastrowid
         c.execute("INSERT INTO document_vectors(document_id,model,content_hash,embedding) VALUES(?,?,?,?::vector)",(row.lastrowid,'test','hash','[1,0]'))

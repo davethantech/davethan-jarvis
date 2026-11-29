@@ -100,6 +100,15 @@ CREATE INDEX IF NOT EXISTS conversation_turns_parent ON conversation_turns(conve
         owner INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, next_at BIGINT NOT NULL
     );
 """),
+(13, """
+    CREATE TABLE voice_leases(
+        token TEXT PRIMARY KEY, owner INTEGER NOT NULL, voice TEXT NOT NULL,
+        personality TEXT NOT NULL, expires DOUBLE PRECISION NOT NULL,
+        state TEXT NOT NULL, call_id TEXT
+    );
+    CREATE INDEX voice_leases_owner ON voice_leases(owner);
+    CREATE TABLE voice_budget(day TEXT PRIMARY KEY, micros BIGINT NOT NULL);
+"""),
 )
 ID_TABLES = frozenset(('users','records','audit','documents','approvals','messages','workflow_runs','agent_profiles','agent_runs','conversations','conversation_turns','agent_tasks','agent_jobs','desktop_requests'))
 

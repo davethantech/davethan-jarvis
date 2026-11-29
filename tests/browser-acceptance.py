@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import sys
@@ -164,6 +165,7 @@ def exercise(origin, password):
         page.get_by_role('button', name='Stop screen preview').click()
         assert page.evaluate('window.fixtureDisplayTrack.readyState') == 'ended'
         expect(page.locator('video')).to_be_hidden()
+        exercise_hosted_voice(page)
         page.set_viewport_size({'width': 1280, 'height': 720})
 
         page.get_by_role('button', name='Sign out').click()
@@ -181,6 +183,61 @@ def exercise(origin, password):
         page.goto(origin)
         expect(page.get_by_role('heading', name='JARVIS is offline')).to_be_visible()
         browser.close()
+
+
+def exercise_hosted_voice(page):
+    received = []
+
+    def signaling(route):
+        action = route.request.url.rsplit('/', 1)[-1]
+        if route.request.method == 'GET':
+            route.fulfill(json={'enabled': True})
+        elif action == 'grant':
+            assert route.request.post_data_json == {'consent': True, 'voice': 'cedar', 'personality': 'focused'}
+            route.fulfill(json={'grant': 'fixture', 'expires_in': 30})
+        elif action == 'offer':
+            route.fulfill(json={'sdp': 'mock answer', 'seconds': 100})
+        else:
+            received.append(route.request.post_data_json)
+            route.fulfill(status=204)
+
+    page.route(re.compile(r'/api/assistant/hosted-voice(?:/[^/]+)?$'), signaling)
+    page.get_by_role('button', name='Overview', exact=True).click()
+    page.get_by_role('button', name='Assistant', exact=True).click()
+    page.get_by_text('Assistant setup', exact=True).click()
+    expect(page.get_by_text('Hosted voice is ready')).to_be_visible()
+    page.evaluate("""() => {
+        window.fixtureVoiceEvents = [];
+        window.fixtureTrackStopped = false;
+        const track = {stop() { window.fixtureTrackStopped = true; }};
+        Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {value: async () => ({
+            getTracks: () => [track], getAudioTracks: () => [track],
+        })});
+        window.RTCPeerConnection = class {
+            addTrack() {}
+            createDataChannel() {
+                return window.fixtureChannel = {readyState: 'open',
+                    send: data => window.fixtureVoiceEvents.push(JSON.parse(data).type)};
+            }
+            async createOffer() { return {sdp: 'mock offer'}; }
+            async setLocalDescription(offer) { this.localDescription = offer; }
+            async setRemoteDescription() { window.fixtureChannel.onopen(); }
+            close() {}
+        };
+    }""")
+    page.get_by_label('Hosted voice', exact=True).select_option('cedar')
+    page.get_by_role('button', name='Start hosted voice').click()
+    expect(page.get_by_role('status')).to_have_text('Hosted microphone active')
+    page.evaluate("""fixtureChannel.onmessage({data: '{"type":"output_audio_buffer.started"}'})""")
+    expect(page.locator('.personal-assistant')).to_have_attribute('data-state', 'speaking')
+    page.evaluate("""fixtureChannel.onmessage({data: '{"type":"input_audio_buffer.speech_started"}'})""")
+    expect(page.get_by_role('status')).to_have_text('Hosted microphone active')
+    page.get_by_role('button', name='Interrupt hosted reply').click()
+    assert page.evaluate('window.fixtureVoiceEvents') == ['response.cancel', 'output_audio_buffer.clear']
+    with page.expect_response('**/api/assistant/hosted-voice/close'):
+        page.get_by_role('button', name='Stop hosted voice').click()
+    assert received == [{'grant': 'fixture'}]
+    assert page.evaluate('window.fixtureTrackStopped')
 
 
 def main():

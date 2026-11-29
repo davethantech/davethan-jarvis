@@ -47,6 +47,8 @@ def run(jarvis, n8n, verify, full=False, providers=(), personal=False):
         if personal:
             require(get('/manifest.webmanifest')['display'] == 'standalone', 'Installable assistant manifest')
             require('mode' in get('/api/assistant/preferences'), 'Authenticated assistant preferences')
+            require(type(get('/api/assistant/hosted-voice').get('enabled')) is bool, 'Hosted voice readiness')
+            require(type(get('/api/assistant/inbox').get('desktop_requests')) is int, 'Assistant notifications')
             conversation = client.post(jarvis + '/api/conversations', headers=csrf, json={'title': 'Synthetic voice smoke'})
             conversation.raise_for_status()
             path = jarvis + f"/api/conversations/{conversation.json()['id']}"

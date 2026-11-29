@@ -11,7 +11,14 @@ from urllib.parse import urlsplit
 import httpx
 
 
-ACTIONS = {'calculator': 'Open Calculator', 'windows_settings': 'Open Windows Settings'}
+ACTIONS = {
+    'calculator': 'Open Calculator',
+    'windows_settings': 'Open Windows Settings',
+    'notepad': 'Open Notepad',
+    'display_settings': 'Open Display Settings',
+}
+SYSTEM_PROGRAMS = {'calculator': 'calc.exe', 'notepad': 'notepad.exe'}
+SETTINGS_PAGES = {'windows_settings': 'ms-settings:', 'display_settings': 'ms-settings:display'}
 
 
 def allowed_origin(value, host):
@@ -25,14 +32,14 @@ def allowed_origin(value, host):
 def launch_local(action):
     if sys.platform != 'win32' or action not in ACTIONS:
         raise RuntimeError('Unsupported local action')
-    if action == 'windows_settings':
-        os.startfile('ms-settings:')
+    if action in SETTINGS_PAGES:
+        os.startfile(SETTINGS_PAGES[action])
         return
     buffer = ctypes.create_unicode_buffer(32768)
     size = ctypes.windll.kernel32.GetSystemDirectoryW(buffer, len(buffer))
     if not size or size >= len(buffer):
         raise OSError('Windows system directory unavailable')
-    subprocess.Popen([str(Path(buffer.value) / 'calc.exe')], shell=False)
+    subprocess.Popen([str(Path(buffer.value) / SYSTEM_PROGRAMS[action])], shell=False)
 
 
 def confirm_and_run(client, request, approve, launch=launch_local):

@@ -21,7 +21,7 @@ class Preferences(BaseModel):
 
 class DesktopRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    action: Literal['calculator', 'windows_settings']
+    action: Literal['calculator', 'windows_settings', 'notepad', 'display_settings']
 
 
 class Settlement(BaseModel):
@@ -51,6 +51,17 @@ def install(m):
         return {'desktop': os.getenv('JARVIS_DESKTOP_ENABLED') == '1',
                 'screen_ocr': os.getenv('JARVIS_SCREEN_OCR_ENABLED') == '1' and
                               os.getenv('JARVIS_DOCUMENT_OCR_ENABLED') == '1'}
+
+    @m.app.get('/api/assistant/inbox')
+    def inbox(user=Depends(m.perm('chat'))):
+        approvals = m.dashboard(user)['pending_approvals']
+        desktop = 0
+        if os.getenv('JARVIS_DESKTOP_ENABLED') == '1':
+            with m.db() as db:
+                desktop = db.execute("""SELECT count(*) FROM desktop_requests
+                    WHERE owner=? AND status='pending' AND expires>?""",
+                    (user['id'], int(time.time()))).fetchone()[0]
+        return {'pending_approvals': approvals, 'desktop_requests': desktop}
 
     @m.app.get('/api/assistant/preferences')
     def preferences(user=Depends(m.perm('chat'))):
