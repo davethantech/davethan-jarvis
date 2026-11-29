@@ -109,6 +109,15 @@ CREATE INDEX IF NOT EXISTS conversation_turns_parent ON conversation_turns(conve
     CREATE INDEX voice_leases_owner ON voice_leases(owner);
     CREATE TABLE voice_budget(day TEXT PRIMARY KEY, micros BIGINT NOT NULL);
 """),
+(14, """
+    ALTER TABLE voice_leases ADD COLUMN enterprise_session TEXT;
+    ALTER TABLE voice_leases ADD COLUMN conversation_id INTEGER;
+    CREATE TABLE voice_tool_calls(
+        lease TEXT NOT NULL REFERENCES voice_leases(token) ON DELETE CASCADE,
+        call_id TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL,
+        arguments TEXT, PRIMARY KEY(lease,call_id)
+    );
+"""),
 )
 ID_TABLES = frozenset(('users','records','audit','documents','approvals','messages','workflow_runs','agent_profiles','agent_runs','conversations','conversation_turns','agent_tasks','agent_jobs','desktop_requests'))
 

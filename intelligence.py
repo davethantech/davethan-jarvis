@@ -28,6 +28,26 @@ def install(m):
     conversations.install(m)
     agent_tools.install(m)
     agent_orchestration.install(m)
+    def voice_knowledge(question, user):
+        if os.getenv('JARVIS_VECTOR_ENABLED') == '1':
+            docs = vector_store.search(m, question)
+        else:
+            docs = retrieve(m, question, dict(user, role='employee'))
+        sources = []
+        for doc in docs[:4]:
+            if doc['visibility'] != 'staff':
+                continue
+            source = vector_store.source(doc) if 'start_offset' in doc else {
+                'id': doc['id'], 'title': doc['title'], 'excerpt': doc['body'],
+            }
+            sources.append(dict(source, excerpt=source['excerpt'][:600]))
+        with m.db() as db:
+            m.audit(db, user['id'], 'rag.query', {'source_ids': [source['id'] for source in sources],
+                                                'mode': 'hosted voice staff excerpts'})
+        return {'sources': sources}
+
+    m.voice_services['knowledge'] = voice_knowledge
+
     @m.app.post('/api/intelligence/rag')
     def rag(b: Question, u=Depends(m.perm('chat'))):
         docs = vector_store.search(m,b.prompt) if os.getenv('JARVIS_VECTOR_ENABLED')=='1' else retrieve(m,b.prompt,u)

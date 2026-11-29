@@ -261,6 +261,7 @@ def audit_list(event: str | None = Query(default=None, max_length=100),
 def audit_check(u=Depends(perm('manage'))):
     with db() as c:
         return audit_integrity.verify(c)
+voice_services = {}
 import enterprise
 import sys
 enterprise.install(sys.modules[__name__])
@@ -283,6 +284,8 @@ workflow_delivery.install(sys.modules[__name__])
 import personal_assistant
 personal_assistant.install(sys.modules[__name__])
 hosted_voice.install(sys.modules[__name__])
+import voice_enterprise
+voice_enterprise.install(sys.modules[__name__])
 if __name__=='__main__':
     import argparse,getpass
     p=argparse.ArgumentParser();p.add_argument('email');p.add_argument('--role',default='admin');a=p.parse_args();bootstrap(a.email,getpass.getpass('New password (14+ characters): '),a.role)

@@ -159,3 +159,5 @@ def install(m):
                 'id': id, 'action': row['action'], 'result': result.result,
             })
         return {'status': 'reported'}
+
+    m.voice_services['desktop'] = request_action

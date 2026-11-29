@@ -54,13 +54,13 @@ def test_personal_mode_streams_and_removes_only_its_synthetic_thread(monkeypatch
             '/api/me': {'role': 'admin'}, '/manifest.webmanifest': {'display': 'standalone'},
             '/api/assistant/preferences': {'mode': 'focused'}, '/api/conversations': {'id': 7},
             '/api/conversations/7': {},
-            '/api/assistant/hosted-voice': {'enabled': False},
+            '/api/assistant/hosted-voice': {'enabled': True, 'enterprise': True},
             '/api/assistant/inbox': {'desktop_requests': 0, 'pending_approvals': None},
         }
         return httpx.Response(200, json=results[route])
 
     monkeypatch.setattr(staging_acceptance.httpx, 'Client', lambda **kwargs:
                         original(transport=httpx.MockTransport(mock), **kwargs))
-    staging_acceptance.run('https://stage.test.invalid', 'https://n8n.test.invalid', True, personal=True)
+    staging_acceptance.run('https://stage.test.invalid', 'https://n8n.test.invalid', True, enterprise_voice=True)
     assert called[-1] == ('DELETE', '/api/conversations/7')
     assert not any(route.startswith('/webhook/') for _, route in called)

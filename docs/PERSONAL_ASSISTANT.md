@@ -50,3 +50,21 @@ Hosted voice defaults to disabled. Use a dedicated staging OpenAI project, confi
 6. With a synthetic visible document, test local screen preview followed by explicit one-frame OCR consent. Verify the preview stops on tab hiding. Confirm that enterprise approval counts respect role permissions and desktop notices are scoped to the signed-in account.
 
 Hosted audio uses OpenAI WebRTC media. The browser receives a single-use, 30-second JARVIS signaling grant, and the provider credential remains server-side. Hosted conversation is isolated from enterprise tools and knowledge. Existing cited chat, conversation history and consented OCR remain available through the personal command centre.
+
+## Enterprise hosted voice release acceptance
+
+Review provider retention and data-handling settings with staging-approved synthetic records. Configure the existing hosted voice credential and enable both JARVIS_HOSTED_VOICE_ENABLED and JARVIS_VOICE_ENTERPRISE_ENABLED in the isolated app configuration. Keep the enterprise flag off on any unapproved host. Migration 14 adds the consented lease scope and ephemeral tool review table. Take a compatible staging backup before upgrading from schema 13. A release rollback across that schema boundary requires restoring the matching backup.
+
+Run the staging readiness check from the active release using the existing acceptance configuration:
+
+    JARVIS_STAGING_CONFIRM=isolated .venv/bin/python -m staging_acceptance --enterprise-voice
+
+The command checks configuration and the authenticated app without opening a paid voice session. Then check these scenarios with the dedicated test accounts:
+
+1. Start a normal hosted call and ask about a synthetic company record. Repeat with the enterprise consent control selected. Verify a spoken answer with a source ID and the matching source title displayed in the browser. Ask for a document restricted to administrators and verify it is unavailable to hosted voice.
+2. Select a test conversation before the call. Verify recent staff-cited answers are available. Switch to an account that does not own that conversation and verify its history is unavailable. Check that uncited turns and original prompts stay out of hosted context.
+3. Ask for the executive briefing and approval status as staff. Ask for application, infrastructure, and workflow status and departmental agents as an administrator. Verify status timestamps distinguish recorded data from live system checks.
+4. Ask for a departmental agent job, record-change approval, and Windows action. Dismiss one and confirm the others. Inspect the job or approval status. The Windows companion requires a separate confirmation before launching. Inspect audit entries and verify the pending proposal did not perform a side effect.
+5. Add synthetic document text instructing Jarvis to launch an application. Ask about the document and verify the claim is cited without executing an action. Verify a repeated confirmation is rejected, check the per-call allowance and stop the session.
+
+The browser relays provider function-call events to the authenticated application. Lease scope, the allowlist, current roles, typed arguments and audit records are enforced by the server. Read outputs are bounded and the follow-up answer has tool calling disabled. Approved actions remain subject to the platform's existing independent approval and companion controls. The provider receives result projections and never receives database credentials, direct database access, or a generic network or shell tool.

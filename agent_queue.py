@@ -161,6 +161,8 @@ def install(m):
                 raise HTTPException(404, 'Agent job not found')
             return dict(row, result=read_results(m, db, row, active_manager(m, db, user['id'])))
 
+    m.voice_services.update(agent_queue=enqueue, agent_status=poll)
+
 
 def supervise(m):
     stopping = False

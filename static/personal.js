@@ -489,6 +489,16 @@ function personalAssistantPage(container) {
     const [hostedModeLabel, hostedMode] = assistantSelect('Conversation style', [['focused', 'Focused'], ['executive', 'Executive'], ['friendly', 'Friendly']]);
     hostedVoice.setAttribute('aria-label', 'Hosted voice');
     hostedMode.setAttribute('aria-label', 'Conversation style');
+    const [enterpriseLabel, shareEnterprise] = checkbox('Allow approved company context in this call');
+    enterpriseLabel.hidden = true;
+    const enterpriseHelp = el('p', 'Shares authorized excerpts and status with the voice provider. Select a conversation above to share its eligible history.');
+    enterpriseHelp.hidden = true;
+    const reviews = el('section');
+    reviews.setAttribute('aria-label', 'Voice action review');
+    const citations = el('ul');
+    citations.setAttribute('aria-label', 'Hosted voice sources');
+    const outcome = el('p');
+    outcome.setAttribute('aria-live', 'polite');
     const playback = el('audio');
     playback.autoplay = true;
     let hostedSession = null;
@@ -513,6 +523,10 @@ function personalAssistantPage(container) {
         session.stream?.getTracks().forEach(track => track.stop());
         session.peer?.close();
         playback.srcObject = null;
+        reviews.replaceChildren();
+        citations.replaceChildren();
+        outcome.textContent = '';
+        shareEnterprise.checked = false;
         hostedStart.disabled = false;
         hostedStop.disabled = true;
         hostedInterrupt.disabled = true;
@@ -520,12 +534,92 @@ function personalAssistantPage(container) {
         if (message) state('idle', message);
     }
 
+    function showReview(session, call, review) {
+        const labels = {
+            request_agent_job: 'Queue departmental agent job',
+            request_approval: 'Submit record-change approval request',
+            request_desktop: 'Send Windows request for separate local confirmation',
+        };
+        if (!labels[review.name]) return;
+        const card = el('div');
+        card.className = 'card';
+        card.append(el('strong', labels[review.name]));
+        for (const [key, value] of Object.entries(review.details)) {
+            card.append(el('p', key.replaceAll('_', ' ') + ' · ' + value));
+        }
+        const approve = assistantButton('Confirm voice request', async event => {
+            if (!event.isTrusted || hostedSession !== session) return;
+            approve.disabled = decline.disabled = true;
+            try {
+                const result = await api(hostedEndpoint + 'confirm', 'POST', {grant: session.grant, call_id: call});
+                if (hostedSession === session) outcome.textContent = 'Request submitted. Reference ' + result.id + '.';
+            } catch (error) {
+                if (hostedSession === session) showError(error);
+            } finally {
+                card.remove();
+            }
+        });
+        const decline = assistantButton('Dismiss voice request', async () => {
+            approve.disabled = decline.disabled = true;
+            try {
+                await api(hostedEndpoint + 'dismiss', 'POST', {grant: session.grant, call_id: call});
+            } catch (error) {
+                if (hostedSession === session) showError(error);
+            } finally {
+                card.remove();
+            }
+        });
+        card.append(approve, decline);
+        reviews.append(card);
+        card.scrollIntoView({block: 'nearest'});
+    }
+
+    async function handleToolResponse(session, response) {
+        if (!session.enterprise || response?.status !== 'completed' || !Array.isArray(response.output)) return;
+        const calls = response.output.filter(item => item?.type === 'function_call').slice(0, 12);
+        let handled = 0;
+        for (const call of calls) {
+            if (hostedSession !== session || session.events.readyState !== 'open') return;
+            if (typeof call.call_id !== 'string' || session.seenCalls.has(call.call_id)) continue;
+            if (session.seenCalls.size >= 12) break;
+            session.seenCalls.add(call.call_id);
+            handled++;
+            let output;
+            try {
+                output = await api(hostedEndpoint + 'tool', 'POST', {
+                    grant: session.grant, call_id: call.call_id, name: call.name, arguments: call.arguments,
+                });
+            } catch {
+                output = {status: 'unavailable', message: 'This tool is unavailable for this session or account.'};
+            }
+            if (hostedSession !== session || session.events.readyState !== 'open') return;
+            if (call.name === 'search_knowledge' && Array.isArray(output.data?.sources)) {
+                citations.replaceChildren(...output.data.sources.map(
+                    source => el('li', '[' + source.id + '] ' + source.title)
+                ));
+            }
+            if (output.status === 'confirmation_required') {
+                showReview(session, call.call_id, output.review);
+                output = {status: 'confirmation_required', message: 'Ask the user to review on screen.'};
+            }
+            session.events.send(JSON.stringify({type: 'conversation.item.create', item: {
+                type: 'function_call_output', call_id: call.call_id, output: JSON.stringify(output),
+            }}));
+        }
+        if (handled && hostedSession === session && session.events.readyState === 'open') {
+            session.events.send(JSON.stringify({type: 'response.create', response: {tool_choice: 'none'}}));
+        }
+    }
+
     const hostedStart = assistantButton('Start hosted voice', async () => {
         if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) {
             return state('idle', 'Hosted voice needs a secure browser with WebRTC');
         }
         interrupt();
-        const session = {peer: null, stream: null, grant: null, timer: null};
+        const session = {
+            peer: null, stream: null, grant: null, timer: null, seenCalls: new Set(),
+            enterprise: shareEnterprise.checked, conversation: Number(thread.value) || null,
+        };
         hostedSession = session;
         hostedStart.disabled = true;
         hostedStop.disabled = false;
@@ -575,6 +669,11 @@ function personalAssistantPage(container) {
                 if (hostedSession !== session) return;
                 let data;
                 try { data = JSON.parse(event.data); } catch { return; }
+                if (data?.type === 'response.done') {
+                    handleToolResponse(session, data.response).catch(() => {
+                        if (hostedSession === session) state('listening', 'Voice tool response could not be delivered');
+                    });
+                }
                 if (data?.type === 'output_audio_buffer.started') state('speaking', 'Jarvis is speaking');
                 if (['input_audio_buffer.speech_started', 'output_audio_buffer.stopped',
                     'output_audio_buffer.cleared'].includes(data?.type)) state('listening', 'Hosted microphone active');
@@ -584,6 +683,7 @@ function personalAssistantPage(container) {
             if (hostedSession !== session) return;
             const {grant} = await api(hostedEndpoint + 'grant', 'POST', {
                 consent: true, voice: hostedVoice.value, personality: hostedMode.value,
+                ...(session.enterprise ? {enterprise: true, conversation_id: session.conversation} : {}),
             });
             if (hostedSession !== session) return void releaseGrant(grant);
             session.grant = grant;
@@ -608,10 +708,12 @@ function personalAssistantPage(container) {
         state('listening', 'Hosted microphone active');
     });
     hostedStop.disabled = hostedInterrupt.disabled = true;
-    hostedControls.append(hostedVoiceLabel, hostedModeLabel, hostedStart, hostedStop, hostedInterrupt, playback);
+    hostedControls.append(hostedVoiceLabel, hostedModeLabel, enterpriseLabel, enterpriseHelp,
+        hostedStart, hostedStop, hostedInterrupt, playback, citations, reviews, outcome);
     api('assistant/hosted-voice').then(result => {
         if (!active) return;
         hostedControls.hidden = !result.enabled;
+        enterpriseLabel.hidden = enterpriseHelp.hidden = !result.enterprise;
         hostedAvailability.textContent = result.enabled ? 'Hosted voice is ready' : 'Hosted voice is disabled on this server';
     }).catch(() => { hostedAvailability.textContent = 'Hosted voice availability could not be checked'; });
 

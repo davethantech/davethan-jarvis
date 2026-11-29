@@ -27,7 +27,7 @@ def require(condition, check):
     print('PASS ' + check)
 
 
-def run(jarvis, n8n, verify, full=False, providers=(), personal=False):
+def run(jarvis, n8n, verify, full=False, providers=(), personal=False, enterprise_voice=False):
     with httpx.Client(verify=verify, timeout=10, trust_env=False, follow_redirects=False) as client:
         def get(path):
             response = client.get(jarvis + path)
@@ -36,7 +36,7 @@ def run(jarvis, n8n, verify, full=False, providers=(), personal=False):
 
         require(get('/api/health')['status'] == 'ok', 'Jarvis HTTPS and database health')
         require(client.get(n8n + '/healthz/readiness').is_success, 'n8n HTTPS readiness')
-        if not full and not personal:
+        if not full and not personal and not enterprise_voice:
             return
         logged = client.post(jarvis + '/api/login', json={
             'email': secret('JARVIS_ACCEPTANCE_EMAIL'), 'password': secret('JARVIS_ACCEPTANCE_PASSWORD'),
@@ -44,7 +44,11 @@ def run(jarvis, n8n, verify, full=False, providers=(), personal=False):
         logged.raise_for_status()
         csrf = {'X-CSRF-Token': logged.json()['csrf']}
         require(get('/api/me')['role'] == 'admin', 'Dedicated administrator session')
-        if personal:
+        if enterprise_voice:
+            capability = get('/api/assistant/hosted-voice')
+            require(capability.get('enabled') is True and capability.get('enterprise') is True,
+                    'Enterprise hosted voice configuration')
+        if personal or enterprise_voice:
             require(get('/manifest.webmanifest')['display'] == 'standalone', 'Installable assistant manifest')
             require('mode' in get('/api/assistant/preferences'), 'Authenticated assistant preferences')
             require(type(get('/api/assistant/hosted-voice').get('enabled')) is bool, 'Hosted voice readiness')
@@ -95,6 +99,7 @@ def main():
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument('--full', action='store_true')
     options.add_argument('--personal', action='store_true', help='Check authenticated assistant streaming')
+    options.add_argument('--enterprise-voice', action='store_true', help='Require enterprise hosted voice readiness')
     options.add_argument('--provider', choices=['github', 'mail'], action='append', default=[])
     args = options.parse_args()
     if os.getenv('JARVIS_STAGING_CONFIRM') != 'isolated':
@@ -106,7 +111,7 @@ def main():
     ca = os.getenv('JARVIS_ACCEPTANCE_CA_FILE')
     try:
         run(jarvis, n8n, ssl.create_default_context(cafile=ca) if ca else True,
-            args.full, args.provider, args.personal)
+            args.full, args.provider, args.personal, args.enterprise_voice)
     except httpx.HTTPError as error:
         kind = type(error).__name__
         raise SystemExit(f'Acceptance stopped at an HTTP check ({kind}).') from None

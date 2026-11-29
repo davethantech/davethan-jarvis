@@ -94,3 +94,5 @@ def install(m):
     @app.get('/api/briefing')
     def briefing(u=Depends(m.perm('read'))):
         d=m.dashboard(u);return {'as_of':m.now(),'source':'local records only','counts':d['counts'],'pending_approvals':d['pending_approvals'],'live_data':False}
+
+    m.voice_services.update(briefing=briefing, agents=agents)

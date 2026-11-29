@@ -2,7 +2,6 @@
 from datetime import datetime, timezone
 import os
 from pathlib import Path
-import re
 import secrets
 import subprocess
 import sys
@@ -120,7 +119,7 @@ def exercise(origin, password):
         page.get_by_role('button', name='Send', exact=True).click()
         expect(page.get_by_text('Water the orchid weekly.', exact=False)).to_be_visible()
         assert any('Water the orchid weekly.' in spoken for spoken in page.evaluate('window.fixtureSpoken'))
-        page.get_by_role('button', name='Interrupt').click()
+        page.get_by_role('button', name='Interrupt', exact=True).click()
         expect(page.get_by_role('status')).to_have_text('Interrupted')
         assert page.evaluate('window.fixtureCancelled') > 0
         page.evaluate("""() => {
@@ -145,7 +144,7 @@ def exercise(origin, password):
         page.get_by_label('Message', exact=True).fill('Hold fixture')
         page.get_by_role('button', name='Send', exact=True).click()
         expect(page.get_by_text('Partial fixture', exact=True)).to_be_visible()
-        page.get_by_role('button', name='Interrupt').click()
+        page.get_by_role('button', name='Interrupt', exact=True).click()
         assert page.evaluate('window.fixtureAbort')
         page.clock.set_fixed_time(datetime(2026, 11, 29, 9, tzinfo=timezone.utc))
         page.get_by_role('button', name='Enable spoken updates in this tab').click()
@@ -186,30 +185,21 @@ def exercise(origin, password):
 
 
 def exercise_hosted_voice(page):
-    received = []
-
-    def signaling(route):
-        action = route.request.url.rsplit('/', 1)[-1]
-        if route.request.method == 'GET':
-            route.fulfill(json={'enabled': True})
-        elif action == 'grant':
-            assert route.request.post_data_json == {'consent': True, 'voice': 'cedar', 'personality': 'focused'}
-            route.fulfill(json={'grant': 'fixture', 'expires_in': 30})
-        elif action == 'offer':
-            route.fulfill(json={'sdp': 'mock answer', 'seconds': 100})
-        else:
-            received.append(route.request.post_data_json)
-            route.fulfill(status=204)
-
-    page.route(re.compile(r'/api/assistant/hosted-voice(?:/[^/]+)?$'), signaling)
     page.get_by_role('button', name='Overview', exact=True).click()
     page.get_by_role('button', name='Assistant', exact=True).click()
     setup = page.locator('.assistant-setup')
     if setup.get_attribute('open') is None:
         page.get_by_text('Assistant setup', exact=True).click()
     expect(page.get_by_text('Hosted voice is ready')).to_be_visible()
+    page.get_by_label('Allow approved company context in this call').check()
     page.evaluate("""() => {
         window.fixtureVoiceEvents = [];
+        window.fixtureVoiceOutputs = [];
+        window.fixtureInvoke = (name, args, id) => window.fixtureChannel.onmessage({
+            data: JSON.stringify({type: 'response.done', response: {status: 'completed', output: [
+                {type: 'function_call', name, arguments: JSON.stringify(args), call_id: id},
+            ]}}),
+        });
         window.fixtureTrackStopped = false;
         const track = {stop() { window.fixtureTrackStopped = true; }};
         Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {value: async () => ({
@@ -219,9 +209,13 @@ def exercise_hosted_voice(page):
             addTrack() {}
             createDataChannel() {
                 return window.fixtureChannel = {readyState: 'open',
-                    send: data => window.fixtureVoiceEvents.push(JSON.parse(data).type)};
+                    send: data => {
+                        const event = JSON.parse(data);
+                        window.fixtureVoiceEvents.push(event.type);
+                        if (event.item) window.fixtureVoiceOutputs.push(JSON.parse(event.item.output));
+                    }};
             }
-            async createOffer() { return {sdp: 'mock offer'}; }
+            async createOffer() { return {sdp: 'v=0\\r\\ns=Disposable browser fixture'}; }
             async setLocalDescription(offer) { this.localDescription = offer; }
             async setRemoteDescription() { window.fixtureChannel.onopen(); }
             close() {}
@@ -236,9 +230,19 @@ def exercise_hosted_voice(page):
     expect(page.get_by_role('status')).to_have_text('Hosted microphone active')
     page.get_by_role('button', name='Interrupt hosted reply').click()
     assert page.evaluate('window.fixtureVoiceEvents') == ['response.cancel', 'output_audio_buffer.clear']
+    page.evaluate("fixtureInvoke('search_knowledge', {question: 'orchid'}, 'call_knowledge')")
+    page.wait_for_function('() => fixtureVoiceOutputs.length === 1')
+    assert 'Water the orchid weekly' in page.evaluate('fixtureVoiceOutputs[0].data.sources[0].excerpt')
+    expect(page.get_by_role('list', name='Hosted voice sources')).to_contain_text('Orchid handbook')
+    page.evaluate("fixtureInvoke('request_desktop', {action: 'notepad'}, 'call_desktop')")
+    expect(page.get_by_text('Send Windows request for separate local confirmation')).to_be_visible()
+    assert page.evaluate("fetch('/api/assistant/desktop').then(response => response.json())") == []
+    page.get_by_role('button', name='Confirm voice request').click()
+    expect(page.get_by_text('Request submitted. Reference', exact=False)).to_be_visible()
+    assert page.evaluate("fetch('/api/assistant/desktop').then(response => response.json())")[0]['action'] == 'notepad'
+    assert page.evaluate('fixtureVoiceOutputs[1].status') == 'confirmation_required'
     with page.expect_response('**/api/assistant/hosted-voice/close'):
         page.get_by_role('button', name='Stop hosted voice').click()
-    assert received == [{'grant': 'fixture'}]
     assert page.evaluate('window.fixtureTrackStopped')
     page.get_by_role('button', name='Finish setup').click()
     expect(page.get_by_text('Hosted voice is ready')).to_be_hidden()
@@ -252,15 +256,22 @@ def main():
         env = os.environ.copy()
         env.update(JARVIS_DB=str(Path(temp) / 'sandbox.db'), JARVIS_DATABASE_URL='',
                    JARVIS_AI_ENABLED='0', JARVIS_AGENT_MODEL_ENABLED='0', JARVIS_SECURE_COOKIE='0',
-                   JARVIS_VECTOR_ENABLED='0', JARVIS_RAG_EXTERNAL_ENABLED='0')
+                   JARVIS_VECTOR_ENABLED='0', JARVIS_RAG_EXTERNAL_ENABLED='0',
+                   JARVIS_HOSTED_VOICE_ENABLED='1', JARVIS_VOICE_ENTERPRISE_ENABLED='1',
+                   JARVIS_DESKTOP_ENABLED='1', OPENAI_API_KEY='disposable-browser-fixture')
         env['JARVIS_BROWSER_FIXTURE_PASSWORD'] = password
         subprocess.run([sys.executable, '-c', (
             'import app, os; p = os.environ["JARVIS_BROWSER_FIXTURE_PASSWORD"]; '
             'app.bootstrap("admin@test.invalid", p); app.bootstrap("employee@test.invalid", p, "employee")'
         )], cwd=root, env=env, check=True)
         env.pop('JARVIS_BROWSER_FIXTURE_PASSWORD')
-        with subprocess.Popen([sys.executable, '-m', 'uvicorn', 'app:app', '--host',
-                               '127.0.0.1', '--port', '8421'], cwd=root, env=env) as server:
+        fixture = (
+            'import app, hosted_voice, uvicorn; '
+            'hosted_voice.provider_offer = lambda *args: ("rtc_browser_fixture", "mock answer"); '
+            'hosted_voice.hangup = lambda *args: True; '
+            'uvicorn.run(app.app, host="127.0.0.1", port=8421)'
+        )
+        with subprocess.Popen([sys.executable, '-c', fixture], cwd=root, env=env) as server:
             try:
                 for _ in range(40):
                     if server.poll() is not None:

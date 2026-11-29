@@ -50,6 +50,21 @@ def install(m):
                 output.append(item)
             return output
 
+    def voice_context(cid, user):
+        with m.db() as db:
+            owned(db, cid, user)
+            rows = db.execute("""SELECT answer,sources FROM conversation_turns
+                WHERE conversation_id=? ORDER BY id DESC LIMIT 4""", (cid,)).fetchall()
+            safe = []
+            for row in reversed(rows):
+                ids = json.loads(row['sources'])
+                if ids and all(db.execute("SELECT id FROM documents WHERE id=? AND visibility='staff'",
+                                          (source,)).fetchone() for source in ids):
+                    safe.append({'answer': row['answer'][:650], 'source_ids': ids})
+            return safe
+
+    m.voice_services['context'] = voice_context
+
     @m.app.post('/api/conversations/{cid}/turns')
     def turn(cid:int,b:Turn,u=Depends(m.perm('chat'))):
         return record_turn(cid, b, u)[0]

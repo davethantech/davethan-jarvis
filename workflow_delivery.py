@@ -73,6 +73,8 @@ def install(m):
                 'failed_delivery_runs': failed_runs,
                 'workflow_deliveries': deliveries, 'agent_jobs': agents, 'expired_agent_leases': overdue}
 
+    m.voice_services['health'] = queue_health
+
 
 if __name__ == '__main__':
     import app
