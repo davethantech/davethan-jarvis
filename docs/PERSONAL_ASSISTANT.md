@@ -6,7 +6,7 @@ Open **Assistant** from the shared command centre. The assistant uses the same a
 
 Click **Dictate** to give browser-controlled microphone permission. Review the transcript before sending it. Opt into **Speak replies as passages arrive** to hear the authorised conversation stream. **Interrupt** cancels the stream and browser speech; starting a new dictation also interrupts playback. Accepted turns are saved before streaming, so interruption does not delete the recorded turn. The stream serves local retrieval passages. It does not use full-duplex audio transport or hosted token generation.
 
-The optional **Hey Jarvis** listener works in the foreground tab after explicit activation. The recognized command stays in the message field until the user sends it. There is no background microphone service or OS-wide wake listener. Speech recognition and synthesis may use a browser-managed provider. Use approved synthetic speech for staging and review the browser's privacy controls.
+The optional **Hey Jarvis** listener works in the foreground tab after explicit activation. The recognized command stays in the message field until the user sends it. The browser listener runs in the foreground. The optional Windows tray has its own local wake-phrase control. Speech recognition and synthesis may use a browser-managed provider. Use approved synthetic speech for staging and review the browser's privacy controls.
 
 Choose daily briefing or approval alerts in preferences, then explicitly enable spoken updates for the current tab. The daily briefing is eligible after 08:00 in the browser's local time. Pending-approval alerts are generic and follow the existing role-filtered briefing counts. Delivery pauses while hidden or speaking and ends when the view closes.
 

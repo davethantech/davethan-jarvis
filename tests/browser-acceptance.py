@@ -204,7 +204,9 @@ def exercise_hosted_voice(page):
     page.route(re.compile(r'/api/assistant/hosted-voice(?:/[^/]+)?$'), signaling)
     page.get_by_role('button', name='Overview', exact=True).click()
     page.get_by_role('button', name='Assistant', exact=True).click()
-    page.get_by_text('Assistant setup', exact=True).click()
+    setup = page.locator('.assistant-setup')
+    if setup.get_attribute('open') is None:
+        page.get_by_text('Assistant setup', exact=True).click()
     expect(page.get_by_text('Hosted voice is ready')).to_be_visible()
     page.evaluate("""() => {
         window.fixtureVoiceEvents = [];
@@ -238,6 +240,8 @@ def exercise_hosted_voice(page):
         page.get_by_role('button', name='Stop hosted voice').click()
     assert received == [{'grant': 'fixture'}]
     assert page.evaluate('window.fixtureTrackStopped')
+    page.get_by_role('button', name='Finish setup').click()
+    expect(page.get_by_text('Hosted voice is ready')).to_be_hidden()
 
 
 def main():

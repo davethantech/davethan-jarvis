@@ -115,9 +115,14 @@ def test_local_launcher_maps_only_fixed_windows_targets(monkeypatch):
                         lambda command, shell: started.append((command, shell)))
     windows_companion.launch_local('calculator')
     windows_companion.launch_local('windows_settings')
+    windows_companion.launch_local('notepad')
+    windows_companion.launch_local('display_settings')
     with pytest.raises(RuntimeError):
         windows_companion.launch_local('arbitrary')
-    assert started == [([str(Path('fixture') / 'system' / 'calc.exe')], False), 'ms-settings:']
+    assert started == [
+        ([str(Path('fixture') / 'system' / 'calc.exe')], False), 'ms-settings:',
+        ([str(Path('fixture') / 'system' / 'notepad.exe')], False), 'ms-settings:display',
+    ]
 
 
 def test_windows_companion_rejects_unapproved_origins():
@@ -142,3 +147,15 @@ def test_screen_ocr_requires_flags_and_keeps_frames_out_of_history(clients, monk
     logs = admin.get('/api/audit').text
     assert 'assistant.screen_text_requested' in logs
     assert body['png_base64'] not in logs and 'Synthetic screen text' not in logs
+
+
+def test_assistant_inbox_respects_roles_and_desktop_scope(clients, monkeypatch):
+    admin, employee = clients
+    monkeypatch.setenv('JARVIS_DESKTOP_ENABLED', '1')
+    desktop = employee.post('/api/assistant/desktop', json={'action': 'notepad'})
+    assert desktop.status_code == 201
+    approval = employee.post('/api/approvals', json={'action': 'record.change', 'payload': {}})
+    assert approval.status_code == 200
+    path = '/api/assistant/inbox'
+    assert employee.get(path).json() == {'pending_approvals': None, 'desktop_requests': 1}
+    assert admin.get(path).json() == {'pending_approvals': 1, 'desktop_requests': 0}
