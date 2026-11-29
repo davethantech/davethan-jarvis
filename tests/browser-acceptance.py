@@ -13,16 +13,25 @@ from playwright.sync_api import expect, sync_playwright
 
 SPEECH_FIXTURE = """
     window.fixtureSpoken = [];
+    window.fixtureTranscript = 'Tell me more';
+    window.fixtureCancelled = 0;
     window.SpeechRecognition = class {
         start() {
+            this.onsoundstart?.();
             if (window.fixtureRecognitionFailure) this.onerror({error: 'not-allowed'});
-            else this.onresult({results: [[{transcript: 'Tell me more'}]]});
-            this.onend();
+            else this.onresult({results: [[{transcript: window.fixtureTranscript}]]});
+            this.onend?.();
         }
+        abort() { this.onend?.(); }
+        stop() { this.onend?.(); }
     };
     window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
     Object.defineProperty(window, 'speechSynthesis', {
-        value: {speak(utterance) { window.fixtureSpoken.push(utterance.text); }},
+        value: {
+            speak(utterance) { window.fixtureSpoken.push(utterance.text); utterance.onstart?.(); utterance.onend?.(); },
+            cancel() { window.fixtureCancelled++; },
+            getVoices() { return []; }
+        },
         configurable: true,
     });
 """
@@ -91,12 +100,58 @@ def exercise(origin, password):
         page.get_by_role('button', name='Refresh operations health').click()
         expect(page.get_by_text('backup · unconfigured')).to_be_visible()
 
+        page.get_by_role('button', name='Assistant', exact=True).click()
+        expect(page.get_by_role('heading', name='Personal command centre')).to_be_visible()
+        page.set_viewport_size({'width': 390, 'height': 844})
+        assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+        page.get_by_text('Voice and privacy preferences', exact=True).click()
+        page.get_by_label('Assistant mode').select_option('executive')
+        page.get_by_label('Speak replies as passages arrive').check()
+        page.get_by_role('button', name='Save preferences').click()
+        expect(page.get_by_role('status')).to_have_text('Preferences saved')
+        page.evaluate("window.fixtureTranscript = 'Hey Jarvis, orchard'; window.fixtureRecognitionFailure = false")
+        page.get_by_role('button', name='Listen for “Hey Jarvis”').click()
+        expect(page.get_by_label('Message', exact=True)).to_have_value('orchard')
+        expect(page.locator('.assistant-transcript')).to_be_empty()
+        page.get_by_label('Message', exact=True).fill('orchid')
+        page.get_by_role('button', name='Send', exact=True).click()
+        expect(page.get_by_text('Water the orchid weekly.', exact=False)).to_be_visible()
+        assert any('Water the orchid weekly.' in spoken for spoken in page.evaluate('window.fixtureSpoken'))
+        page.get_by_role('button', name='Interrupt').click()
+        expect(page.get_by_role('status')).to_have_text('Interrupted')
+        assert page.evaluate('window.fixtureCancelled') > 0
+        page.get_by_role('button', name='Read executive briefing').click()
+        expect(page.get_by_text('Executive briefing.', exact=False)).to_be_visible()
+        page.evaluate("""() => {
+            Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', { configurable: true, value() {
+                const canvas = document.createElement('canvas');
+                canvas.getContext('2d').fillRect(0, 0, 100, 100);
+                const stream = canvas.captureStream(5);
+                window.fixtureDisplayTrack = stream.getVideoTracks()[0];
+                return Promise.resolve(stream);
+            }});
+        }""")
+        page.get_by_role('button', name='Preview a screen').click()
+        expect(page.get_by_text('Local screen preview only. No images are uploaded.')).to_be_visible()
+        page.get_by_role('button', name='Stop screen preview').click()
+        assert page.evaluate('window.fixtureDisplayTrack.readyState') == 'ended'
+        expect(page.locator('video')).to_be_hidden()
+        page.set_viewport_size({'width': 1280, 'height': 720})
+
         page.get_by_role('button', name='Sign out').click()
         expect(page.get_by_role('button', name='Sign in')).to_be_visible()
         login(page, 'employee@test.invalid', password)
         expect(page.get_by_role('button', name='Agent profiles')).to_have_count(0)
         expect(page.get_by_role('button', name='Workflow history')).to_have_count(0)
         expect(page.get_by_role('button', name='Operations health', exact=True)).to_have_count(0)
+        page.evaluate('navigator.serviceWorker.ready')
+        assert page.evaluate("""async () => {
+            const requests = await (await caches.open('davethan-jarvis-shell-v1')).keys();
+            return requests.length > 0 && requests.every(request => !new URL(request.url).pathname.startsWith('/api/'));
+        }""")
+        page.context.set_offline(True)
+        page.goto(origin)
+        expect(page.get_by_role('heading', name='JARVIS is offline')).to_be_visible()
         browser.close()
 
 

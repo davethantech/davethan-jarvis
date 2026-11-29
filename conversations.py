@@ -1,6 +1,7 @@
 """Owner-scoped, local-only conversational retrieval."""
 import json
 from fastapi import Depends, HTTPException
+from starlette.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from enterprise import rank
 
@@ -51,6 +52,9 @@ def install(m):
 
     @m.app.post('/api/conversations/{cid}/turns')
     def turn(cid:int,b:Turn,u=Depends(m.perm('chat'))):
+        return record_turn(cid, b, u)[0]
+
+    def record_turn(cid, b, u):
         with m.db() as c:
             owned(c, cid, u, writing=True)
             prior=c.execute('SELECT prompt FROM conversation_turns WHERE conversation_id=? ORDER BY id DESC LIMIT 3',(cid,)).fetchall()
@@ -58,10 +62,25 @@ def install(m):
             docs=[dict(r) for r in c.execute('SELECT * FROM documents WHERE visibility=? OR ?=1 ORDER BY id DESC LIMIT 500',('staff',int(u['role']=='admin')))]
             matches=rank(query[:12000],docs)
             sources=[d['id'] for d in matches]
-            answer='\n\n'.join(f"[{d['id']}] {d['title']}: {d['body'][:1200]}" for d in matches) or 'No matching authorised documents.'
+            blocks=[f"[{d['id']}] {d['title']}: {d['body'][:1200]}" for d in matches]
+            if not blocks:
+                blocks=['No matching authorised documents.']
+            answer='\n\n'.join(blocks)
             tid=c.execute('INSERT INTO conversation_turns(conversation_id,prompt,answer,sources,created) VALUES(?,?,?,?,?)',(cid,b.prompt,answer,json.dumps(sources),m.now())).lastrowid
             m.audit(c,u['id'],'conversation.turn',{'conversation_id':cid,'turn_id':tid,'source_ids':sources})
-        return {'id':tid,'answer':answer,'sources':sources,'mode':'local contextual retrieval'}
+        return {'id':tid,'answer':answer,'sources':sources,'mode':'local contextual retrieval'}, blocks
+
+    @m.app.post('/api/conversations/{cid}/stream')
+    def stream(cid:int,b:Turn,u=Depends(m.perm('chat'))):
+        result, blocks = record_turn(cid, b, u)
+
+        def events():
+            for index, block in enumerate(blocks):
+                yield json.dumps({'type':'text', 'text': ('\n\n' if index else '') + block}) + '\n'
+            yield json.dumps({'type':'done', 'id':result['id'], 'sources':result['sources']}) + '\n'
+
+        return StreamingResponse(events(), media_type='application/x-ndjson',
+                                 headers={'X-Accel-Buffering':'no'})
 
     @m.app.delete('/api/conversations/{cid}')
     def remove(cid:int,u=Depends(m.perm('chat'))):

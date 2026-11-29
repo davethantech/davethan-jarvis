@@ -48,6 +48,7 @@ def bootstrap(email,password,role='admin'):
 async def security(request,call_next):
     response=await call_next(request)
     response.headers.update({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
+    response.headers['Permissions-Policy'] = 'microphone=(self), display-capture=(self), camera=(), geolocation=()'
     return response
 class Login(BaseModel):
     email:str=Field(max_length=254); password:str=Field(max_length=128)
@@ -72,6 +73,18 @@ def index(): return FileResponse(ROOT/'static/index.html')
 def js(): return FileResponse(ROOT/'static/app.js',media_type='application/javascript')
 @app.get('/style.css')
 def css(): return FileResponse(ROOT/'static/style.css',media_type='text/css')
+@app.get('/personal.js')
+@app.get('/personal.css')
+@app.get('/manifest.webmanifest')
+@app.get('/jarvis-sw.js')
+@app.get('/offline.html')
+@app.get('/jarvis-192.png')
+@app.get('/jarvis-512.png')
+def personal_asset(request: Request):
+    name = request.url.path[1:]
+    content_types = {'.js': 'application/javascript', '.css': 'text/css',
+                     '.webmanifest': 'application/manifest+json', '.html': 'text/html', '.png': 'image/png'}
+    return FileResponse(ROOT / 'static' / name, media_type=content_types[Path(name).suffix])
 @app.get('/api/health')
 def health():
     with db() as c: c.execute('SELECT 1').fetchone()
@@ -250,6 +263,8 @@ import agent_queue
 agent_queue.install(sys.modules[__name__])
 import workflow_delivery
 workflow_delivery.install(sys.modules[__name__])
+import personal_assistant
+personal_assistant.install(sys.modules[__name__])
 if __name__=='__main__':
     import argparse,getpass
     p=argparse.ArgumentParser();p.add_argument('email');p.add_argument('--role',default='admin');a=p.parse_args();bootstrap(a.email,getpass.getpass('New password (14+ characters): '),a.role)

@@ -1,5 +1,6 @@
 """Run explicit acceptance checks against approved isolated staging hosts."""
 import argparse
+import json
 import os
 import secrets
 import ssl
@@ -26,7 +27,7 @@ def require(condition, check):
     print('PASS ' + check)
 
 
-def run(jarvis, n8n, verify, full=False, providers=()):
+def run(jarvis, n8n, verify, full=False, providers=(), personal=False):
     with httpx.Client(verify=verify, timeout=10, trust_env=False, follow_redirects=False) as client:
         def get(path):
             response = client.get(jarvis + path)
@@ -43,6 +44,19 @@ def run(jarvis, n8n, verify, full=False, providers=()):
         logged.raise_for_status()
         csrf = {'X-CSRF-Token': logged.json()['csrf']}
         require(get('/api/me')['role'] == 'admin', 'Dedicated administrator session')
+        if personal:
+            require(get('/manifest.webmanifest')['display'] == 'standalone', 'Installable assistant manifest')
+            require('mode' in get('/api/assistant/preferences'), 'Authenticated assistant preferences')
+            conversation = client.post(jarvis + '/api/conversations', headers=csrf, json={'title': 'Synthetic voice smoke'})
+            conversation.raise_for_status()
+            path = jarvis + f"/api/conversations/{conversation.json()['id']}"
+            try:
+                with client.stream('POST', path + '/stream', headers=csrf, json={'prompt': 'Synthetic voice smoke'}) as stream:
+                    stream.raise_for_status()
+                    types = [json.loads(line)['type'] for line in stream.iter_lines()]
+                require(types and types[0] == 'text' and types[-1] == 'done', 'Authenticated conversation stream')
+            finally:
+                client.delete(path, headers=csrf).raise_for_status()
         for provider in providers:
             get({'github': '/api/github/activity', 'mail': '/api/mail/preview'}[provider])
             require(True, provider + ' read-only provider check')
@@ -76,6 +90,7 @@ def run(jarvis, n8n, verify, full=False, providers=()):
 def main():
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument('--full', action='store_true')
+    options.add_argument('--personal', action='store_true', help='Check assistant streaming in addition to full acceptance')
     options.add_argument('--provider', choices=['github', 'mail'], action='append', default=[])
     args = options.parse_args()
     if os.getenv('JARVIS_STAGING_CONFIRM') != 'isolated':
@@ -86,7 +101,8 @@ def main():
         options.error('Use independent Jarvis and n8n origins')
     ca = os.getenv('JARVIS_ACCEPTANCE_CA_FILE')
     try:
-        run(jarvis, n8n, ssl.create_default_context(cafile=ca) if ca else True, args.full, args.provider)
+        run(jarvis, n8n, ssl.create_default_context(cafile=ca) if ca else True,
+            args.full or args.personal, args.provider, args.personal)
     except httpx.HTTPError as error:
         kind = type(error).__name__
         raise SystemExit(f'Acceptance stopped at an HTTP check ({kind}).') from None

@@ -87,8 +87,21 @@ CREATE INDEX IF NOT EXISTS conversation_turns_parent ON conversation_turns(conve
         result TEXT, PRIMARY KEY(actor, operation, request_key)
     );
 """),
+    (12, """CREATE TABLE assistant_preferences(
+        owner INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        preferences TEXT NOT NULL
+    );
+    CREATE TABLE desktop_requests(
+        id INTEGER PRIMARY KEY, owner INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        action TEXT NOT NULL, status TEXT NOT NULL, expires BIGINT NOT NULL, claim_hash TEXT
+    );
+    CREATE INDEX desktop_requests_owner ON desktop_requests(owner,id);
+    CREATE TABLE assistant_screen_limits(
+        owner INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, next_at BIGINT NOT NULL
+    );
+"""),
 )
-ID_TABLES = frozenset(('users','records','audit','documents','approvals','messages','workflow_runs','agent_profiles','agent_runs','conversations','conversation_turns','agent_tasks','agent_jobs'))
+ID_TABLES = frozenset(('users','records','audit','documents','approvals','messages','workflow_runs','agent_profiles','agent_runs','conversations','conversation_turns','agent_tasks','agent_jobs','desktop_requests'))
 
 class Row(dict):
     def __getitem__(self, key):
