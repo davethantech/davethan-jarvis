@@ -1,5 +1,7 @@
 # Isolated Ubuntu staging provisioning
 
+For the frozen release candidate, use the [final staging runbook](STAGING_RUNBOOK.md) and [live acceptance checklist](STAGING_ACCEPTANCE.md).
+
 Use a dedicated Ubuntu 24.04 LTS host with the proposed 4 vCPU, 16 GB RAM and 160 GB NVMe. Choose non-production DNS and certificates. `jarvis-staging.davethan.tech` and `n8n-staging.davethan.tech` are configurable examples. Run commands from a trusted checkout. Replace the example values and use a password manager or workload identity for credentials.
 
 ## Provisioning and acceptance checklist
