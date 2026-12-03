@@ -134,7 +134,7 @@ def install(m):
             try:
                 from llm_provider import generate, ProviderFailure, ProviderNotConfigured
                 answer = generate(b.prompt, prior, provider_sources)
-                mode = 'openai_responses; local conversation history'
+                mode = f'{provider}; local conversation history'
                 if provider_sources:
                     mode += '; authorised staff excerpts supplied'
             except ProviderNotConfigured as error:
