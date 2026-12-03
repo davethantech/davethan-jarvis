@@ -71,12 +71,25 @@ def install(m):
         # Return a previously committed result without depending on current provider
         # availability. This preserves idempotent reads after an action has finished.
         with m.db() as lookup:
-            existing = lookup.execute('SELECT action,status FROM approvals WHERE id=?',
+            lock = lock_suffix(lookup)
+            existing = lookup.execute('SELECT * FROM approvals WHERE id=?' + lock,
                                       (approval_id,)).fetchone()
             if not existing:
                 raise HTTPException(404, 'Approval not found')
             if existing['action'] != N8N_WORKFLOW:
                 raise HTTPException(409, 'Approval action changed')
+            if existing['actor'] == existing['reviewer'] or existing['reviewer'] is None:
+                raise HTTPException(403, 'Independent approval required')
+            people = {row['id']: row['role'] for row in lookup.execute('''SELECT id,role FROM users
+                WHERE active=1 AND id IN (?,?,?) ORDER BY id''' + lock,
+                (user['id'], existing['actor'], existing['reviewer']))}
+            if ('manage' not in m.ROLES.get(people.get(user['id']), set())
+                or 'manage' not in m.ROLES.get(people.get(existing['actor']), set())
+                or 'approve' not in m.ROLES.get(people.get(existing['reviewer']), set())):
+                raise HTTPException(403, 'Approval participants no longer have permission')
+            raw = existing['payload']
+            if not hmac.compare_digest(existing['payload_hash'], m.digest(N8N_WORKFLOW + '|' + raw)):
+                raise HTTPException(409, 'Approved payload changed')
             saved = lookup.execute('SELECT result FROM approval_results WHERE approval_id=?',
                                    (approval_id,)).fetchone()
             if saved:
