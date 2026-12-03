@@ -113,7 +113,8 @@ def health():
     return {
         'status': 'ok',
         'mode': mode,
-        'production_actions': readiness['configured_ready'],
+        'production_actions': False,
+        'production_actions_configured': readiness['configured_ready'],
         'production_actions_live_verified': False,
         'readiness_url': '/api/operations/readiness',
     }
