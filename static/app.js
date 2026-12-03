@@ -1038,11 +1038,8 @@ function knowledgePage(container) {
         });
         add.querySelector('input').placeholder='Document title';
         add.querySelector('textarea').placeholder='Paste the approved document text…';
-        const visibility=el('select');
-        visibility.name='visibility';
-        visibility.setAttribute('aria-label','visibility');
-        visibility.append(el('option','staff'),el('option','admin'));
-        add.elements.namedItem('visibility').replaceWith(visibility);
+        add.querySelectorAll('input')[1].placeholder='staff or admin';
+        add.querySelectorAll('input')[1].maxLength=10;
         add.querySelector('button').textContent='Save document';
         const index=form([['document_id','number']],async values=>{
             const result=await api('knowledge/index/'+encodeURIComponent(values.document_id),'POST');
