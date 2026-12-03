@@ -27,6 +27,7 @@ commit secrets or paste them into a chat.
 | `JARVIS_AUDIT_HMAC_KEY` | Stable key, minimum 32 ASCII characters |
 | `JARVIS_REQUIRE_GOOGLE_SSO` | `1`, with Google OIDC configured and verified |
 | `JARVIS_BACKUP_STATUS_FILE` | Fresh successful backup marker (maximum age 30 hours) |
+| `JARVIS_BACKUP_S3_URI`, `JARVIS_BACKUP_S3_OWNER` | Off-host S3 backup prefix and expected 12-digit AWS account owner; uploads are verified as SSE-S3 encrypted |
 | `JARVIS_RECOVERY_STATUS_FILE` | Successful restore-rehearsal marker (maximum age 7 days) |
 | `JARVIS_ARCHIVE_STATUS_FILE` | Fresh successful immutable audit-archive marker (maximum age 2 hours) |
 | `JARVIS_ARCHIVE_BUCKET`, `JARVIS_ARCHIVE_BUCKET_OWNER`, `JARVIS_ARCHIVE_PREFIX`, `JARVIS_ARCHIVE_RETENTION_DAYS`, `JARVIS_ARCHIVE_STATE_DIR` | Independently controlled archive destination and retention |
@@ -35,6 +36,68 @@ The application also performs live database, signed-audit-chain and n8n API chec
 before any approved action executes. A stale or missing backup, recovery or archive
 marker closes the gate again. A failed check does not get bypassed by setting the
 action-enable flag.
+
+## Backup and archive workers on the existing VPS
+
+The release includes a daily PostgreSQL backup timer and a 15-minute signed audit
+archive timer. Both run as the existing `jarvis` service account; neither needs a
+second VPS. Install the systemd units after PostgreSQL, AWS CLI and the service
+configuration are ready:
+
+```bash
+install -o root -g root -m 0644 deploy/jarvis-backup.service /etc/systemd/system/jarvis-backup.service
+install -o root -g root -m 0644 deploy/jarvis-backup.timer /etc/systemd/system/jarvis-backup.timer
+install -o root -g root -m 0644 deploy/jarvis-audit-archive.service /etc/systemd/system/jarvis-audit-archive.service
+install -o root -g root -m 0644 deploy/jarvis-audit-archive.timer /etc/systemd/system/jarvis-audit-archive.timer
+systemctl daemon-reload
+systemctl enable --now jarvis-backup.timer jarvis-audit-archive.timer
+```
+
+Create `/etc/jarvis/pg_service.conf` as root-owned and readable by the `jarvis`
+group, with a `[jarvis_production]` service pointing only to the production
+database. Create a separate `[jarvis_restore]` service pointing only to an empty
+`jarvis_restore_*` database. Set `PGSERVICEFILE=/etc/jarvis/pg_service.conf`
+and `PGPASSFILE=/etc/jarvis/pgpass`; the password file must be owned by `jarvis`
+and mode `0600`. The restore target must have the same compatible PostgreSQL
+major version and the pgvector extension installed by the database administrator.
+Do not point the restore service at the production database.
+
+Configure `JARVIS_BACKUP_SERVICE=jarvis_production`,
+`JARVIS_RESTORE_SERVICE=jarvis_restore`,
+`JARVIS_BACKUP_STATUS_FILE=/var/lib/jarvis/backup-status.json`,
+`JARVIS_RECOVERY_STATUS_FILE=/var/lib/jarvis/recovery-status.json`,
+`JARVIS_BACKUP_DIR=/var/lib/jarvis-backups`,
+`JARVIS_BACKUP_S3_URI=s3://YOUR-BUCKET/YOUR-PREFIX` and the bucket-owning
+12-digit `JARVIS_BACKUP_S3_OWNER` in the root-only service environment. Give the
+VPS a scoped AWS identity that can upload and inspect objects in that exact prefix.
+Backups are uploaded with SSE-S3 encryption; the runner checks the owner and the
+remote object's encryption before refreshing the backup marker. Install the AWS CLI
+and PostgreSQL client tools on the VPS first.
+
+Run the backup once and inspect the service result:
+
+```bash
+systemctl start jarvis-backup.service
+systemctl status jarvis-backup.service --no-pager -l
+```
+
+For a restore rehearsal, download a selected backup from the configured S3 prefix
+to the VPS, verify its checksum sidecar, ensure the `jarvis_restore_*` database is
+empty, install pgvector in it as the database administrator, and run:
+
+```bash
+sudo -u jarvis env PGSERVICEFILE=/etc/jarvis/pg_service.conf PGPASSFILE=/etc/jarvis/pgpass \
+  JARVIS_RESTORE_SERVICE=jarvis_restore \
+  JARVIS_RECOVERY_STATUS_FILE=/var/lib/jarvis/recovery-status.json \
+  bash /opt/jarvis/app/deploy/production-db.sh restore /var/lib/jarvis-backups/SELECTED-BACKUP.dump
+```
+
+The restore command refuses a production database name, refuses a non-empty target,
+checks the dump checksum, restores transactionally, verifies the schema version and
+signed audit chain, and only then refreshes the recovery marker. The backup and
+restore rehearsal are separate operations; a successful dump alone never counts as
+a successful recovery test. The audit archive worker uses the configured
+Object-Lock bucket and verifies a retained receipt before advancing its cursor.
 
 ## Important: preserve the current SQLite data
 
