@@ -233,7 +233,12 @@ def exercise(origin, password):
 
 
 def exercise_hosted_voice(page):
+    mobile_navigation = page.get_by_role('button', name='Toggle navigation')
+    if mobile_navigation.is_visible():
+        mobile_navigation.click()
     page.get_by_role('button', name='Overview', exact=True).click()
+    if mobile_navigation.is_visible():
+        mobile_navigation.click()
     page.get_by_role('button', name='Assistant', exact=True).click()
     setup = page.locator('.assistant-setup')
     if setup.get_attribute('open') is None:
