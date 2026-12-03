@@ -250,3 +250,6 @@ body[data-theme=dark] .personal-assistant textarea{background:var(--surface-soft
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 
 .mobile-nav-toggle{display:none}
+
+.agent-heading h3{margin:0;color:var(--ink-strong);font:700 14px Manrope,var(--font)}
+.service-health-item>p{margin:0;color:var(--muted);font-size:10px}

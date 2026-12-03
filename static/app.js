@@ -720,7 +720,7 @@ async function agentProfilesPage(pageContent) {
     profiles.forEach(profile=>{
         const card=uiCard('agent-card');
         const heading=el('div');heading.className='agent-heading';
-        heading.append(el('span','✧'),el('div',profile.name));
+        heading.append(el('span','✧'),el('h3',profile.name));
         card.append(heading,statusBadge(profile.department,'neutral'));
         const output=el('div');output.className='result-panel';
         const endpoint='agent-profiles/'+profile.id;
@@ -1032,7 +1032,7 @@ function knowledgePage(container) {
         admin.append(sectionHeader('Manage staff knowledge','Add text documents and index them for retrieval.'));
         const add=form([['title','text'],['body','textarea'],['visibility','text']],async values=>{
             const saved=await api('documents','POST',values);
-            output.replaceChildren(emptyState('Document saved','Document '+saved.id+' has been stored. Index it to make it searchable.'));
+            output.replaceChildren(emptyState('Document saved as '+saved.id,'The document is stored. Index it to make it searchable.'));
         });
         add.querySelector('input').placeholder='Document title';
         add.querySelector('textarea').placeholder='Paste the approved document text…';
@@ -1138,6 +1138,7 @@ async function operationsHealth(container) {
             panel.replaceChildren();
             const summary=uiCard('health-summary');
             summary.append(el('h2','Overall status'));
+            summary.append(el('p','Overall status: '+status.status));
             summary.append(statusBadge(status.status,status.status==='ok'?'success':'warning'));
             panel.append(summary);
             const totalStates = value => Object.values(value || {}).reduce((sum,n) => sum + (Number(n)||0),0);
@@ -1159,7 +1160,7 @@ async function operationsHealth(container) {
             const grid=el('div');grid.className='service-health-grid';
             Object.entries(status.services||{}).forEach(([name,state])=>{
                 const card=el('div');card.className='service-health-item';
-                card.append(el('strong',name.replace(/_/g,' ')),statusBadge(state.status,state.status==='ok'?'success':state.status==='unconfigured'?'neutral':'warning'));
+                card.append(el('strong',name.replace(/_/g,' ')),el('p',name.replace(/_/g,' ')+' · '+state.status),statusBadge(state.status,state.status==='ok'?'success':state.status==='unconfigured'?'neutral':'warning'));
                 if(state.age_seconds!==undefined)card.append(el('small','Last seen '+countValue(state.age_seconds)+' seconds ago'));
                 grid.append(card);
             });
