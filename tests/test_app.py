@@ -7,13 +7,18 @@ from fastapi.testclient import TestClient
 import pytest
 @pytest.fixture
 def clients(tmp_path,monkeypatch):
+    monkeypatch.setenv('JARVIS_TEST_MODE','1')
     monkeypatch.setattr(m,'DB',str(tmp_path/'test.db')); m.bootstrap('admin@test.invalid','very-long-test-password');m.bootstrap('employee@test.invalid','very-long-test-password','employee')
     a=TestClient(m.app);e=TestClient(m.app)
     for client,email in [(a,'admin@test.invalid'),(e,'employee@test.invalid')]:
         r=client.post('/api/login',json={'email':email,'password':'very-long-test-password'});assert r.status_code==200;client.headers['X-CSRF-Token']=r.json()['csrf']
     return a,e
 
-def test_health(clients): assert clients[0].get('/api/health').json()['production_actions'] is False
+def test_health(clients):
+    payload = clients[0].get('/api/health').json()
+    assert payload['production_actions'] is False
+    assert payload['mode'] == 'test'
+    assert 'isolated' not in payload['mode']
 
 def test_dashboard_reports_configured_but_unverified_integrations(clients, monkeypatch):
     admin, _ = clients
