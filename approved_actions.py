@@ -109,10 +109,15 @@ def install(m):
                 'requester': approval['actor'], 'reviewer': approval['reviewer'],
             })
         try:
-            from n8n_lifecycle import execute_approved
+            from n8n_lifecycle import perform_approved
+            result = perform_approved(m, approval, user)
             with m.db() as db:
-                result = execute_approved(m, db, approval, user)
-            with m.db() as db:
+                db.execute("INSERT INTO approval_results(approval_id,result,created) VALUES(?,?,?)",
+                           (approval_id, json.dumps(result, sort_keys=True), m.now()))
+                m.audit(db, user['id'], 'n8n.workflow.' + result['operation'], {
+                    'approval_id': approval_id, 'workflow_id': result['workflow_id'],
+                    'requester': approval['actor'], 'reviewer': approval['reviewer'],
+                })
                 db.execute("UPDATE approvals SET status='executed' WHERE id=? AND status='executing'",
                            (approval_id,))
                 m.audit(db, user['id'], 'approval.executed', {
