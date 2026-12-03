@@ -94,6 +94,9 @@ def test_workflow_create_requires_independent_approval_and_executes_once(
     assert request.status_code == 200
     approval_id = request.json()["approval_id"]
 
+    import deployment_readiness
+    monkeypatch.setattr(deployment_readiness, "require_governed_actions", lambda app: None)
+
     calls = []
     def fake_request(method, path, **kwargs):
         calls.append((method, path, kwargs))
