@@ -122,6 +122,10 @@ function personalAssistantPage(container) {
         voiceConversation = false;
         clearTimeout(voiceRestartTimer);
         voiceRestartTimer = null;
+        request?.abort();
+        request = null;
+        send.disabled = false;
+        thread.disabled = false;
         stopRecognition();
         stopSpeech();
         updateVoiceControls();
@@ -220,6 +224,24 @@ function personalAssistantPage(container) {
         }
     }
 
+    function pauseSpeech() {
+        if (!window.speechSynthesis?.speaking) {
+            state('idle', 'No browser speech is playing');
+            return;
+        }
+        window.speechSynthesis.pause();
+        state('speaking', 'Speech paused');
+    }
+
+    function resumeSpeech() {
+        if (!window.speechSynthesis?.paused) {
+            state('idle', 'Browser speech is not paused');
+            return;
+        }
+        window.speechSynthesis.resume();
+        state('speaking', 'Speaking');
+    }
+
     function speak(text) {
         if (!active || !text.trim() || !window.speechSynthesis || !window.SpeechSynthesisUtterance) return;
         const message = new SpeechSynthesisUtterance(text);
@@ -260,12 +282,14 @@ function personalAssistantPage(container) {
     const send = el('button', 'Send');
     send.type = 'submit';
     const mic = assistantButton('Dictate', () => listen(false));
-    const wake = assistantButton('Listen for “Hey Jarvis”', () => listen(true));
+    const wake = assistantButton('Try “Hey Jarvis” in this tab', () => listen(true));
     const voiceStart = assistantButton('Start voice conversation', startVoiceConversation);
     const voiceStop = assistantButton('Stop voice conversation', () => stopVoiceConversation('Voice conversation stopped'));
+    const pause = assistantButton('Pause speech', pauseSpeech);
+    const resume = assistantButton('Resume speech', resumeSpeech);
     voiceStop.disabled = true;
     voiceStart.setAttribute('aria-pressed', 'false');
-    controls.append(send, mic, wake, voiceStart, voiceStop, assistantButton('Interrupt', interrupt));
+    controls.append(send, mic, wake, voiceStart, voiceStop, pause, resume, assistantButton('Interrupt', interrupt));
     prompt.append(promptLabel, controls);
 
     async function loadHistory() {
@@ -560,7 +584,7 @@ function personalAssistantPage(container) {
         if ([...voice.options].some(option => option.value === selected)) voice.value = selected;
     }
     window.speechSynthesis?.addEventListener?.('voiceschanged', voices);
-    settings.append(fields, el('p', 'The browser may use a speech provider. Listening stops when this view or tab is left.'));
+    settings.append(fields, el('p', 'Browser speech uses the capabilities available on this device. Microphone access is active only after you start it and stops when this view or tab is left. No background or operating-system wake-word listener is running.'));
     view.append(settings);
 
     const desktop = el('details');
