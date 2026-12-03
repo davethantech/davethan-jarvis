@@ -73,7 +73,10 @@ class Login(BaseModel):
 def current(request:Request):
     token=request.cookies.get('jarvis_session','')
     with db() as c:
-        u=c.execute('SELECT u.id,u.email,u.role,s.csrf FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.active=1',(digest(token),int(time.time()))).fetchone()
+        query = 'SELECT u.id,u.email,u.role,s.csrf FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.active=1'
+        if os.getenv('JARVIS_REQUIRE_GOOGLE_SSO') == '1':
+            query += " AND s.auth_method='google'"
+        u=c.execute(query,(digest(token),int(time.time()))).fetchone()
     if not u: raise HTTPException(401,'Sign in required')
     if request.method not in ('GET', 'HEAD', 'OPTIONS'):
         csrf = request.headers.get('X-CSRF-Token', '')
@@ -139,7 +142,7 @@ def login(body:Login,request:Request,response:Response):
         if not valid: audit(c,None,'login.failed')
         else:
             token=secrets.token_urlsafe(32); csrf=secrets.token_urlsafe(32)
-            c.execute('DELETE FROM attempts WHERE key=?',(key,)); c.execute('INSERT INTO sessions VALUES(?,?,?,?)',(digest(token),u['id'],csrf,t+3600)); audit(c,u['id'],'login.success')
+            c.execute('DELETE FROM attempts WHERE key=?',(key,)); c.execute("INSERT INTO sessions(token,user_id,csrf,expires,auth_method) VALUES(?,?,?,?, 'password')",(digest(token),u['id'],csrf,t+3600)); audit(c,u['id'],'login.success')
     if not valid: raise HTTPException(401,'Invalid credentials')
     response.set_cookie('jarvis_session',token,httponly=True,samesite='strict',secure=os.getenv('JARVIS_SECURE_COOKIE','0')=='1',max_age=3600)
     return {'email':u['email'],'role':u['role'],'csrf':csrf}
