@@ -11,6 +11,8 @@ from test_app import clients, m
 def test_signed_audit_search_redaction_and_tampering(clients, monkeypatch):
     admin, employee = clients
     monkeypatch.setenv('JARVIS_AUDIT_HMAC_KEY', secrets.token_urlsafe(32))
+    with m.db() as db:
+        assert audit_integrity.bootstrap_existing(db)['status'] == 'verified'
     created = admin.post('/api/records', json={
         'kind': 'projects', 'name': 'Fixture', 'status': 'open', 'notes': 'Private before',
     }).json()['id']
@@ -24,12 +26,12 @@ def test_signed_audit_search_redaction_and_tampering(clients, monkeypatch):
     assert admin.get(f"/api/audit?event=record.updated&before={entry['id']}").json() == []
     verified = admin.get('/api/audit/integrity').json()
     assert verified['status'] == 'verified'
-    assert verified['verified_records'] == 2
+    assert verified['verified_records'] == 4
 
     with m.db() as db:
         db.execute("UPDATE audit SET details='{}' WHERE id=?", (entry['id'],))
     assert admin.get('/api/audit/integrity').json() == {
-        'status': 'mismatch', 'verified_records': 1, 'first_mismatch': entry['id'],
+        'status': 'mismatch', 'verified_records': 3, 'first_mismatch': entry['id'],
     }
 
 
@@ -37,6 +39,7 @@ def test_independent_checkpoint_refuses_overwrite_and_detects_rollback(clients, 
     _, _ = clients
     monkeypatch.setenv('JARVIS_AUDIT_HMAC_KEY', secrets.token_urlsafe(32))
     with m.db() as db:
+        audit_integrity.bootstrap_existing(db)
         m.audit(db, None, 'fixture.initial')
         first = capture(db)
     with m.db() as db:
@@ -60,6 +63,7 @@ def test_rotation_preserves_legacy_rows_and_checkpoints(clients, monkeypatch):
     old, new = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     monkeypatch.setenv('JARVIS_AUDIT_HMAC_KEY', old)
     with m.db() as db:
+        audit_integrity.bootstrap_existing(db)
         m.audit(db, None, 'fixture.old')
         db.execute('UPDATE audit_signatures SET key_id=NULL')
         checkpoint = capture(db)
