@@ -164,7 +164,7 @@ def dashboard(u=Depends(perm('read'))):
         'GitHub': integration_configuration(
             'JARVIS_GITHUB_ACTIVITY_ENABLED', ('JARVIS_GITHUB_ACTIVITY_REPO',),
         ),
-        'n8n': integration_configuration('JARVIS_N8N_ENABLED', ('N8N_API_KEY',)),
+        'n8n': integration_configuration('JARVIS_N8N_ENABLED', ('JARVIS_N8N_URL', 'N8N_API_KEY')),
         'production monitoring': 'not implemented',
     }
     return {'counts':counts,'pending_approvals':pending,'integrations':integrations,'production_actions':False}
