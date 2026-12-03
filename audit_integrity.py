@@ -66,6 +66,12 @@ def verify(db):
     chain = state(db)
     if not keys or chain['first_id'] is None:
         return {'status': 'unavailable', 'verified_records': 0}
+    coverage = db.execute('SELECT min(id) AS first_id,max(id) AS last_id,count(*) AS total FROM audit').fetchone()
+    signed = db.execute('SELECT count(*) AS total FROM audit_signatures').fetchone()['total']
+    if (coverage['total'] == 0 or coverage['first_id'] != chain['first_id']
+            or coverage['last_id'] != chain['head_id'] or signed != coverage['total']):
+        return {'status': 'mismatch', 'verified_records': 0,
+                'first_mismatch': coverage['first_id'] or chain['first_id']}
     previous = ''
     count = 0
     head = None
