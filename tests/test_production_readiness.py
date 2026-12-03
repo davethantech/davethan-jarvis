@@ -44,3 +44,17 @@ def test_readiness_health_never_labels_runtime_as_isolated(clients):
     response = clients[0].get("/api/health")
     assert response.status_code == 200
     assert "isolated" not in response.json()["mode"]
+
+
+
+def test_unsigned_legacy_audit_can_be_signed_once_as_activation_baseline(clients, monkeypatch):
+    import audit_integrity
+
+    monkeypatch.setenv("JARVIS_AUDIT_HMAC_KEY", "fixture-audit-key-" + "x" * 32)
+    with m.db() as db:
+        result = audit_integrity.bootstrap_existing(db)
+        assert result["status"] == "verified"
+        assert result["verified_records"] >= 2
+    with m.db() as db:
+        repeated = audit_integrity.bootstrap_existing(db)
+        assert repeated["status"] == "verified"
