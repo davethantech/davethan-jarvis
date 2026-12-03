@@ -25,6 +25,8 @@ jobs:
       - run: node --check static/app.js
       - run: node --check static/personal.js
       - run: node --check static/jarvis-sw.js
+      - name: Validate production backup script syntax
+        run: bash -n deploy/production-db.sh
       - run: python -m json.tool workflows/manual-health-check.json > /dev/null
 
   windows-companion:
