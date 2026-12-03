@@ -1,1 +1,95 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Davethan Jarvis</title><link rel="stylesheet" href="/style.css"><meta name="theme-color" content="#0c1421"><link rel="manifest" href="/manifest.webmanifest"><link rel="stylesheet" href="/personal.css"></head><body><header><strong>JARVIS</strong><span>DAVETHAN TECHNOLOGIES LIMITED</span><button id="logout" hidden>Sign out</button></header><main><section id="login"><h1>Company command centre</h1><p>Sign in with your authorised Davethan account.</p><form id="loginForm"><label>Email<input name="email" type="email" required></label><label>Password<input name="password" type="password" required></label><button>Sign in</button></form><p><a href="/api/auth/google/start">Sign in with Google (if configured)</a></p></section><section id="workspace" hidden><aside id="nav"></aside><article><h1 id="title">Overview</h1><p id="notice">Integration availability is shown from configured services. Unconfigured or unverified connections are not treated as live.</p><div id="content"></div></article></section><p id="error" role="alert"></p></main><script src="/personal.js"></script><script src="/app.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f4f7fb">
+  <meta name="description" content="Davethan Technologies JARVIS company operations workspace">
+  <title>Davethan JARVIS</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/personal.css">
+  <link rel="stylesheet" href="/style.css?v=enterprise-ui-2">
+</head>
+<body data-theme="light">
+  <header class="app-header">
+    <a class="brand" href="/" aria-label="Davethan JARVIS home">
+      <span class="brand-symbol">J</span>
+      <span class="brand-name">JARVIS</span>
+      <span class="brand-divider"></span>
+      <span class="brand-company">DAVETHAN TECHNOLOGIES LIMITED</span>
+    </a>
+    <div class="header-actions">
+      <span id="headerUser" class="header-user"></span>
+      <button id="logout" class="button-quiet" hidden>Sign out</button>
+    </div>
+  </header>
+
+  <main class="login-shell">
+    <section id="login" class="login-card">
+      <div class="login-emblem">J</div>
+      <p class="eyebrow">DAVETHAN TECHNOLOGIES</p>
+      <h1>Welcome to JARVIS</h1>
+      <p class="login-description">Sign in to your company operations workspace.</p>
+      <form id="loginForm" autocomplete="on">
+        <label>Email address<input name="email" type="email" autocomplete="username" placeholder="you@davethan.tech" required></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" placeholder="Enter your password" required></label>
+        <button type="submit" class="button-primary login-submit">Sign in to JARVIS</button>
+      </form>
+      <div class="login-divider"><span>or</span></div>
+      <a class="google-signin" href="/api/auth/google/start">Continue with Google Workspace (when enabled)</a>
+      <p class="login-footnote">Access is limited to provisioned Davethan accounts.</p>
+    </section>
+  </main>
+
+  <div id="workspace" class="app-shell" hidden>
+    <aside class="sidebar">
+      <div class="sidebar-heading">
+        <div>
+          <span class="eyebrow">WORKSPACE</span>
+          <strong>Company hub</strong>
+        </div>
+        <button id="sidebarToggle" class="icon-button sidebar-toggle" type="button" aria-label="Collapse navigation" title="Collapse navigation">‹</button>
+      </div>
+      <nav id="nav" class="side-navigation" aria-label="Main navigation"></nav>
+      <div class="sidebar-footer">
+        <span class="sidebar-footer-mark">D</span>
+        <div><strong>Davethan</strong><span>Company workspace</span></div>
+      </div>
+    </aside>
+
+    <div class="main-column">
+      <div class="topbar">
+        <div class="breadcrumbs"><span>JARVIS</span><span class="crumb-separator">/</span><strong id="breadcrumb">Overview</strong></div>
+        <div class="topbar-actions">
+          <label class="section-search"><span aria-hidden="true">⌕</span><input id="sectionSearch" type="search" placeholder="Find a section…" aria-label="Find a section"></label>
+          <button id="quickConversation" class="button-secondary quick-action" type="button"><span aria-hidden="true">＋</span> New conversation</button>
+          <button id="themeToggle" class="button-quiet theme-toggle" type="button">Dark mode</button>
+          <span id="profileBadge" class="profile-badge">ADMIN</span>
+          <button id="mobileNav" class="icon-button mobile-nav-toggle" type="button" aria-label="Toggle navigation">☰</button>
+        </div>
+      </div>
+
+      <section class="page-shell">
+        <div class="page-heading">
+          <div>
+            <p id="eyebrow" class="eyebrow">WORKSPACE</p>
+            <h1 id="title">Overview</h1>
+            <p id="notice" class="page-description">A clear view of company operations, work in progress and connected services.</p>
+          </div>
+          <div id="page-actions" class="page-actions"></div>
+        </div>
+        <p id="error" role="alert" class="inline-alert"></p>
+        <div id="content" class="page-content"></div>
+      </section>
+
+      <footer class="app-footer">
+        <span>JARVIS · Davethan Technologies Limited</span>
+        <span>Company operations workspace</span>
+      </footer>
+    </div>
+  </div>
+
+  <script src="/personal.js"></script>
+  <script src="/app.js?v=enterprise-ui-2"></script>
+</body>
+</html>

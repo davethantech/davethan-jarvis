@@ -223,7 +223,7 @@ def exercise(origin, password):
         expect(page.get_by_role('button', name='Operations health', exact=True)).to_have_count(0)
         page.evaluate('navigator.serviceWorker.ready')
         assert page.evaluate("""async () => {
-            const requests = await (await caches.open('davethan-jarvis-shell-v1')).keys();
+            const requests = await (await caches.open('davethan-jarvis-shell-v3')).keys();
             return requests.length > 0 && requests.every(request => !new URL(request.url).pathname.startsWith('/api/'));
         }""")
         page.context.set_offline(True)
@@ -233,7 +233,12 @@ def exercise(origin, password):
 
 
 def exercise_hosted_voice(page):
+    mobile_navigation = page.get_by_role('button', name='Toggle navigation')
+    if mobile_navigation.is_visible():
+        mobile_navigation.click()
     page.get_by_role('button', name='Overview', exact=True).click()
+    if mobile_navigation.is_visible():
+        mobile_navigation.click()
     page.get_by_role('button', name='Assistant', exact=True).click()
     setup = page.locator('.assistant-setup')
     if setup.get_attribute('open') is None:
