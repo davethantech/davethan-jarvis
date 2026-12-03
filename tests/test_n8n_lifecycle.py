@@ -94,6 +94,14 @@ def test_workflow_create_requires_independent_approval_and_executes_once(
     assert request.status_code == 200
     approval_id = request.json()["approval_id"]
 
+    import deployment_readiness
+    readiness_calls = []
+    def allowed_once(app):
+        readiness_calls.append(True)
+        if len(readiness_calls) > 1:
+            raise RuntimeError("subsequent readiness check should not occur on an idempotent result")
+    monkeypatch.setattr(deployment_readiness, "require_governed_actions", allowed_once)
+
     calls = []
     def fake_request(method, path, **kwargs):
         calls.append((method, path, kwargs))
@@ -117,6 +125,7 @@ def test_workflow_create_requires_independent_approval_and_executes_once(
     assert second.status_code == 200
     assert second.json()["repeated"] is True
     assert len(calls) == 1
+    assert len(readiness_calls) == 1
     assert calls[0][0:2] == ("POST", "/workflows")
     assert calls[0][2]["idempotency_key"]
 
@@ -141,3 +150,32 @@ def test_webhook_execution_requires_one_post_webhook():
     flow["nodes"][0]["parameters"]["path"] = "../admin"
     with pytest.raises(HTTPException):
         n8n_lifecycle._webhook_path(flow)
+
+
+def test_approved_n8n_workflow_writes_fail_closed_without_production_readiness(
+    clients, monkeypatch
+):
+    admin, _ = clients
+    m.bootstrap("locked-reviewer@test.invalid", "fixture-password-1234", "leadership")
+    reviewer = TestClient(m.app)
+    login = reviewer.post("/api/login", json={
+        "email": "locked-reviewer@test.invalid", "password": "fixture-password-1234",
+    })
+    reviewer.headers["X-CSRF-Token"] = login.json()["csrf"]
+
+    request = admin.post("/api/approval-actions/n8n-workflow", json={
+        "operation": "create", "workflow": valid_workflow(),
+    })
+    approval_id = request.json()["approval_id"]
+    pending = next(x for x in reviewer.get("/api/approvals").json() if x["id"] == approval_id)
+    assert reviewer.post(f"/api/approvals/{approval_id}/decision", json={
+        "decision": "approved", "payload_hash": pending["payload_hash"],
+    }).status_code == 200
+
+    calls = []
+    monkeypatch.setattr(n8n_lifecycle, "_request",
+                        lambda *args, **kwargs: calls.append((args, kwargs)) or {})
+    response = admin.post(f"/api/approvals/{approval_id}/execute")
+    assert response.status_code == 503
+    assert "Production action readiness is blocked" in response.json()["detail"]
+    assert calls == []

@@ -1,6 +1,6 @@
 # Reference only. Do not install until reviewed and approved.
 [Unit]
-Description=Davethan Jarvis isolated pilot
+Description=Davethan JARVIS application
 After=network.target
 [Service]
 User=jarvis

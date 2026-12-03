@@ -68,6 +68,46 @@ def install(m):
         return {'id': row.lastrowid, 'status': 'pending'}
 
     def execute_n8n(approval_id, user):
+        # Return a previously committed result without depending on current provider
+        # availability. This preserves idempotent reads after an action has finished.
+        with m.db() as lookup:
+            lock = lock_suffix(lookup)
+            existing = lookup.execute('SELECT * FROM approvals WHERE id=?' + lock,
+                                      (approval_id,)).fetchone()
+            if not existing:
+                raise HTTPException(404, 'Approval not found')
+            if existing['action'] != N8N_WORKFLOW:
+                raise HTTPException(409, 'Approval action changed')
+            if existing['actor'] == existing['reviewer'] or existing['reviewer'] is None:
+                raise HTTPException(403, 'Independent approval required')
+            people = {row['id']: row['role'] for row in lookup.execute('''SELECT id,role FROM users
+                WHERE active=1 AND id IN (?,?,?) ORDER BY id''' + lock,
+                (user['id'], existing['actor'], existing['reviewer']))}
+            if ('manage' not in m.ROLES.get(people.get(user['id']), set())
+                or 'manage' not in m.ROLES.get(people.get(existing['actor']), set())
+                or 'approve' not in m.ROLES.get(people.get(existing['reviewer']), set())):
+                raise HTTPException(403, 'Approval participants no longer have permission')
+            raw = existing['payload']
+            if not hmac.compare_digest(existing['payload_hash'], m.digest(N8N_WORKFLOW + '|' + raw)):
+                raise HTTPException(409, 'Approved payload changed')
+            saved = lookup.execute('SELECT result FROM approval_results WHERE approval_id=?',
+                                   (approval_id,)).fetchone()
+            if saved:
+                return {'id': approval_id, 'status': 'executed',
+                        'result': json.loads(saved['result']), 'repeated': True}
+            if existing['status'] == 'executed':
+                return {'id': approval_id, 'status': 'executed',
+                        'result': None, 'repeated': True}
+
+        # Fail closed until the production host, identity, data, audit, n8n and
+        # operational acceptance gates have passed. This is checked immediately
+        # before any new external workflow write.
+        from deployment_readiness import require_governed_actions
+        try:
+            require_governed_actions(m)
+        except RuntimeError as error:
+            raise HTTPException(503, str(error)) from error
+
         # Commit an execution claim before making the external request. A timeout or
         # process crash must never cause an automatic second webhook invocation.
         with m.db() as db:
