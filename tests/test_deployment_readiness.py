@@ -36,6 +36,8 @@ def test_readiness_requires_verified_production_configuration(monkeypatch):
         "OPENAI_MODEL": "fixture-model",
         "JARVIS_TOOL_CALLING_ENABLED": "1",
         "JARVIS_N8N_ENABLED": "1",
+        "JARVIS_N8N_INSTANCE_REVIEWED": "1",
+        "JARVIS_N8N_NODE_POLICY_REVIEWED": "1",
         "JARVIS_N8N_URL": "http://127.0.0.1:5678",
         "N8N_API_KEY": "fixture-n8n-key",
         "JARVIS_N8N_WRITE_SCOPES_VERIFIED": "1",
