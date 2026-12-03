@@ -133,7 +133,7 @@ def evaluate(m=None, *, deep=False, verify_integrations=False):
         })
 
     enabled = all(item["ready"] for item in checks)
-    if os.getenv("JARVIS_TEST_MODE") == "1":
+    if os.getenv("PYTEST_CURRENT_TEST") and os.getenv("JARVIS_TEST_MODE") == "1":
         mode = "test"
     elif os.getenv("JARVIS_DEPLOYMENT_MODE") == "development":
         mode = "development"
@@ -144,7 +144,7 @@ def evaluate(m=None, *, deep=False, verify_integrations=False):
 
 def require_actions_enabled(m):
     """Fail closed before executing any approved action or external delivery."""
-    if os.getenv("JARVIS_TEST_MODE") == "1":
+    if os.getenv("PYTEST_CURRENT_TEST") and os.getenv("JARVIS_TEST_MODE") == "1":
         return
     result = evaluate(m, deep=True, verify_integrations=True)
     if not result["ready"]:
