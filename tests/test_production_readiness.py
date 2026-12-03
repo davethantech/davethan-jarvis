@@ -1,7 +1,7 @@
 from fastapi import HTTPException
 
 from production_readiness import evaluate, require_actions_enabled
-from test_app import m
+from test_app import clients, m
 
 
 def test_production_readiness_is_pending_by_default(clients, monkeypatch):
