@@ -67,7 +67,26 @@ def install(m):
     app=m.app
     @app.get('/api/integrations')
     def status(u=Depends(m.perm('manage'))):
-        return {x:{'enabled':os.getenv(k)=='1','verified':False} for x,k in [('google','JARVIS_GOOGLE_ENABLED'),('mail','JARVIS_MAIL_ENABLED'),('semantic','JARVIS_EMBEDDINGS_ENABLED'),('n8n','JARVIS_N8N_ENABLED')]}
+        result = {
+            x: {'enabled': os.getenv(k) == '1', 'verified': False}
+            for x, k in [
+                ('google', 'JARVIS_GOOGLE_ENABLED'),
+                ('mail', 'JARVIS_MAIL_ENABLED'),
+                ('semantic', 'JARVIS_EMBEDDINGS_ENABLED'),
+                ('n8n', 'JARVIS_N8N_ENABLED'),
+            ]
+        }
+        if result['n8n']['enabled']:
+            try:
+                workflows = n8n_status()
+                result['n8n'].update({
+                    'verified': True,
+                    'status': 'connected',
+                    'workflow_count': len(workflows),
+                })
+            except HTTPException:
+                result['n8n'].update({'verified': False, 'status': 'unavailable'})
+        return result
     @app.get('/api/mail/preview')
     def mail(u=Depends(m.perm('manage'))):
         try: return mail_preview()
