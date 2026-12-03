@@ -114,8 +114,17 @@ def install(m):
         sources = []
         if os.getenv('JARVIS_AI_ENABLED') == '1':
             provider_sources = []
-            if os.getenv('JARVIS_RAG_EXTERNAL_ENABLED') == '1':
-                # Only staff-visible excerpts may leave the VPS. Admin-only documents stay local.
+            provider = os.getenv('JARVIS_LLM_PROVIDER', 'ollama').strip().lower()
+            if provider == 'ollama':
+                # Local inference stays on this VPS; only documents already authorised
+                # for this user are passed to the local model.
+                provider_sources = [
+                    {'id': d['id'], 'title': d['title'], 'excerpt': d['body']}
+                    for d in matches
+                ][:4]
+                sources = [d['id'] for d in provider_sources]
+            elif provider == 'openai' and os.getenv('JARVIS_RAG_EXTERNAL_ENABLED') == '1':
+                # External provider receives staff-visible excerpts only, with explicit opt-in.
                 provider_sources = [
                     {'id': d['id'], 'title': d['title'], 'excerpt': d['body'],
                      'visibility': d['visibility']}
