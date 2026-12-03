@@ -1,0 +1,152 @@
+"""Fail-closed activation checks for bounded production actions.
+
+This module deliberately does not enable arbitrary shell, SQL, HTTP, or model-directed
+execution. It permits only action adapters registered in approved_actions.py after
+the deployment owner has explicitly enabled production mode and every operational
+gate below has been satisfied.
+"""
+import os
+import re
+from urllib.parse import urlsplit
+
+from credentials import secret
+from runtime_health import health
+
+
+def _credential(name, minimum=1):
+    try:
+        value = secret(name)
+    except (OSError, RuntimeError):
+        return False
+    return isinstance(value, str) and len(value) >= minimum
+
+
+def _postgres_dsn():
+    try:
+        value = secret("JARVIS_DATABASE_URL").strip()
+    except (OSError, RuntimeError):
+        return False
+    if not value:
+        return False
+    if value.startswith(("postgresql://", "postgres://")):
+        parsed = urlsplit(value)
+        return bool(parsed.hostname and parsed.path.strip("/"))
+    # psycopg also accepts libpq keyword/value DSNs used by the deployment runbook.
+    return bool(re.search(r"(?:^|\\s)host=[^\\s]+", value) and
+                re.search(r"(?:^|\\s)(?:dbname|database)=[^\\s]+", value))
+
+
+def _trusted_hosts():
+    raw = os.getenv("JARVIS_ALLOWED_HOSTS", "").strip()
+    hosts = [part.strip() for part in raw.split(",") if part.strip()]
+    if not hosts or any(host == "*" or "://" in host or "/" in host for host in hosts):
+        return False
+    return all(re.fullmatch(r"[A-Za-z0-9:.\\-]+", host) for host in hosts)
+
+
+def _google_sso():
+    if os.getenv("JARVIS_REQUIRE_GOOGLE_SSO") != "1" or os.getenv("JARVIS_GOOGLE_ENABLED") != "1":
+        return False
+    required = ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI", "GOOGLE_ALLOWED_DOMAIN")
+    try:
+        values = {name: secret(name).strip() for name in required}
+    except (OSError, RuntimeError):
+        return False
+    redirect = urlsplit(values["GOOGLE_REDIRECT_URI"])
+    return all(values.values()) and redirect.scheme == "https" and bool(redirect.hostname)
+
+
+def _marker(name, max_age):
+    path = os.getenv(name, "").strip()
+    if not path:
+        return False
+    return health(path, max_age).get("status") == "ok"
+
+
+def evaluate(m=None, *, deep=False, verify_integrations=False):
+    """Return non-secret readiness checks; deep mode verifies DB, audit and n8n."""
+    checks = [
+        {"id": "production_mode", "ready": os.getenv("JARVIS_DEPLOYMENT_MODE") == "production",
+         "detail": "Set JARVIS_DEPLOYMENT_MODE=production."},
+        {"id": "explicit_action_enablement", "ready": os.getenv("JARVIS_PRODUCTION_ACTIONS_ENABLED") == "1",
+         "detail": "Set JARVIS_PRODUCTION_ACTIONS_ENABLED=1 after the other gates pass."},
+        {"id": "secure_session_cookie", "ready": os.getenv("JARVIS_SECURE_COOKIE") == "1",
+         "detail": "Enable Secure session cookies behind HTTPS."},
+        {"id": "trusted_host_allowlist", "ready": _trusted_hosts(),
+         "detail": "Configure JARVIS_ALLOWED_HOSTS with exact hostnames; wildcards are not accepted."},
+        {"id": "postgresql", "ready": os.getenv("JARVIS_REQUIRE_POSTGRES") == "1" and _postgres_dsn(),
+         "detail": "Configure the live PostgreSQL DSN and set JARVIS_REQUIRE_POSTGRES=1."},
+        {"id": "audit_signing_key", "ready": _credential("JARVIS_AUDIT_HMAC_KEY", 32),
+         "detail": "Provision a stable audit HMAC key of at least 32 ASCII characters before writing production audit records."},
+        {"id": "google_sso_enforced", "ready": _google_sso(),
+         "detail": "Configure Google Workspace OIDC and set JARVIS_REQUIRE_GOOGLE_SSO=1 to disable password sign-in."},
+        {"id": "backup_health", "ready": _marker("JARVIS_BACKUP_STATUS_FILE", 108000),
+         "detail": "Configure and verify a successful backup marker updated within 30 hours."},
+        {"id": "recovery_health", "ready": _marker("JARVIS_RECOVERY_STATUS_FILE", 604800),
+         "detail": "Complete a restore rehearsal and maintain a recovery marker updated within 7 days."},
+        {"id": "immutable_audit_archive", "ready": (
+            _marker("JARVIS_ARCHIVE_STATUS_FILE", 7200)
+            and all(os.getenv(name, "").strip() for name in (
+                "JARVIS_ARCHIVE_BUCKET", "JARVIS_ARCHIVE_BUCKET_OWNER",
+                "JARVIS_ARCHIVE_PREFIX", "JARVIS_ARCHIVE_RETENTION_DAYS",
+                "JARVIS_ARCHIVE_STATE_DIR",
+            ))
+        ), "detail": "Configure a healthy immutable audit archive with independently managed retention."},
+        {"id": "n8n_configuration", "ready": (
+            os.getenv("JARVIS_N8N_ENABLED") == "1"
+            and _credential("JARVIS_N8N_URL")
+            and _credential("N8N_API_KEY")
+        ), "detail": "Configure the n8n API endpoint and key in the JARVIS service credential store."},
+    ]
+
+    if deep:
+        database_ok = False
+        audit_ok = False
+        if m is not None:
+            try:
+                import audit_integrity
+                with m.db() as db:
+                    db.execute("SELECT 1").fetchone()
+                    database_ok = getattr(db, "dialect", "") == "postgresql"
+                    audit_ok = audit_integrity.verify(db).get("status") == "verified"
+            except Exception:
+                database_ok = False
+                audit_ok = False
+        checks.extend([
+            {"id": "database_connection", "ready": database_ok,
+             "detail": "The configured PostgreSQL database must accept connections."},
+            {"id": "signed_audit_chain", "ready": audit_ok,
+             "detail": "The live audit chain must verify with the configured signing key."},
+        ])
+
+    if verify_integrations:
+        n8n_ok = False
+        try:
+            from n8n_lifecycle import _request
+            payload = _request("GET", "/workflows", params={"limit": 1})
+            n8n_ok = isinstance(payload.get("data"), list)
+        except Exception:
+            n8n_ok = False
+        checks.append({
+            "id": "n8n_live_connection", "ready": n8n_ok,
+            "detail": "JARVIS must successfully read the live n8n workflow inventory.",
+        })
+
+    enabled = all(item["ready"] for item in checks)
+    deployment_requested = os.getenv("JARVIS_DEPLOYMENT_MODE") == "production"
+    mode = "production" if enabled else ("production-pending" if deployment_requested else "production-pending")
+    return {"mode": mode, "ready": enabled, "production_actions": enabled, "checks": checks}
+
+
+def require_actions_enabled(m):
+    """Fail closed before executing any approved action or external delivery."""
+    if os.getenv("JARVIS_TEST_MODE") == "1":
+        return
+    result = evaluate(m, deep=True, verify_integrations=True)
+    if not result["ready"]:
+        blocked = [item["id"] for item in result["checks"] if not item["ready"]]
+        from fastapi import HTTPException
+        raise HTTPException(
+            503,
+            "Production action execution is disabled. Incomplete readiness gates: " + ", ".join(blocked),
+        )
