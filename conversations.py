@@ -91,11 +91,22 @@ def install(m):
         # Read and authorise first. Do not hold a database write lock during a model call.
         with m.db() as c:
             owned(c, cid, u)
-            prior = c.execute(
-                'SELECT prompt,answer FROM conversation_turns WHERE conversation_id=? '
+            prior_rows = c.execute(
+                'SELECT prompt,answer,sources FROM conversation_turns WHERE conversation_id=? '
                 'ORDER BY id DESC LIMIT 8', (cid,),
             ).fetchall()
-            prior = [dict(row) for row in reversed(prior)]
+            # Revalidate every historical answer's source permissions before it can be
+            # included in a future model prompt. History display and model context must
+            # enforce the same current-access boundary.
+            prior = []
+            for row in reversed(prior_rows):
+                source_ids = json.loads(row['sources'])
+                allowed = all(c.execute(
+                    'SELECT id FROM documents WHERE id=? AND (visibility=? OR ?=1)',
+                    (doc_id, 'staff', int(u['role'] == 'admin')),
+                ).fetchone() for doc_id in source_ids)
+                if allowed:
+                    prior.append({'prompt': row['prompt'], 'answer': row['answer']})
             query = b.prompt + ' ' + ' '.join(row['prompt'] for row in prior[-3:])
             docs = [dict(r) for r in c.execute(
                 'SELECT * FROM documents WHERE visibility=? OR ?=1 ORDER BY id DESC LIMIT 500',
@@ -116,15 +127,12 @@ def install(m):
             provider_sources = []
             provider = os.getenv('JARVIS_LLM_PROVIDER', 'ollama').strip().lower()
             if provider == 'ollama':
-                # Local inference stays on this VPS; only documents already authorised
-                # for this user are passed to the local model.
                 provider_sources = [
                     {'id': d['id'], 'title': d['title'], 'excerpt': d['body']}
                     for d in matches
                 ][:4]
                 sources = [d['id'] for d in provider_sources]
             elif provider == 'openai' and os.getenv('JARVIS_RAG_EXTERNAL_ENABLED') == '1':
-                # External provider receives staff-visible excerpts only, with explicit opt-in.
                 provider_sources = [
                     {'id': d['id'], 'title': d['title'], 'excerpt': d['body'],
                      'visibility': d['visibility']}
