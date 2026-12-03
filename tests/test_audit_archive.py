@@ -9,6 +9,8 @@ from test_app import clients, m
 def test_scheduled_archive_resumes_same_segment_after_lost_response(clients, monkeypatch, tmp_path):
     monkeypatch.setenv('JARVIS_AUDIT_HMAC_KEY', secrets.token_urlsafe(32))
     with m.db() as db:
+        import audit_integrity
+        audit_integrity.bootstrap_existing(db)
         m.audit(db, None, 'fixture.first')
     calls = []
 
