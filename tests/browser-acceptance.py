@@ -160,9 +160,9 @@ def exercise(origin, password):
         expect(page.get_by_text('Water the orchid weekly.', exact=False)).to_be_visible()
         assert any('Water the orchid weekly.' in spoken for spoken in page.evaluate('window.fixtureSpoken'))
         page.get_by_role('button', name='Pause speech').click()
-        assert page.evaluate('window.speechSynthesis.paused')
+        page.wait_for_function('window.speechSynthesis.paused', timeout=3000)
         page.get_by_role('button', name='Resume speech').click()
-        assert not page.evaluate('window.speechSynthesis.paused')
+        page.wait_for_function('!window.speechSynthesis.paused', timeout=3000)
         page.get_by_role('button', name='Stop voice conversation').click()
         expect(page.get_by_role('status')).to_have_text('Voice conversation stopped')
 
