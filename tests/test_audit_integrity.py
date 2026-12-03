@@ -26,12 +26,12 @@ def test_signed_audit_search_redaction_and_tampering(clients, monkeypatch):
     assert admin.get(f"/api/audit?event=record.updated&before={entry['id']}").json() == []
     verified = admin.get('/api/audit/integrity').json()
     assert verified['status'] == 'verified'
-    assert verified['verified_records'] == 4
+    assert verified['verified_records'] == 6
 
     with m.db() as db:
         db.execute("UPDATE audit SET details='{}' WHERE id=?", (entry['id'],))
     assert admin.get('/api/audit/integrity').json() == {
-        'status': 'mismatch', 'verified_records': 3, 'first_mismatch': entry['id'],
+        'status': 'mismatch', 'verified_records': 5, 'first_mismatch': entry['id'],
     }
 
 
