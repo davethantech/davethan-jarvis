@@ -232,6 +232,22 @@ jobs:
             -v "$RUNNER_TEMP/jarvis-provider-events.json:/tmp/jarvis-provider-events.json:ro" \
             -v "$RUNNER_TEMP/n8n-fixtures.json:/tmp/n8n-fixtures.json:ro" \
             docker.n8n.io/n8nio/n8n:3.4.3 -ec '
+              # n8n 3.x bootstraps its active encryption key on the first main-instance start.
+              n8n start >/tmp/n8n-start.log 2>&1 &
+              n8n_pid=$!
+              ready=0
+              for attempt in $(seq 1 60); do
+                if node -e "require(\"http\").get(\"http://127.0.0.1:5678/healthz\",r=>process.exit(r.statusCode===200?0:1)).on(\"error\",()=>process.exit(1))"; then
+                  ready=1
+                  break
+                fi
+                sleep 2
+              done
+              if [ "$ready" -ne 1 ]; then
+                cat /tmp/n8n-start.log
+                kill "$n8n_pid" 2>/dev/null || true
+                exit 1
+              fi
               n8n import:credentials --input=/tmp/n8n-fixtures.json
               n8n import:workflow --separate --input=/tmp/jarvis-workflows
               n8n execute --id=jarvisHealthSmoke
@@ -240,7 +256,6 @@ jobs:
               for workflow in WF02 WF03 WF04 WF05 WF06 WF07 WF08 WF09 WF10 WF11 WF12 WF13 WF14 WF16 WF17 WF18 WF19 WF20; do
                 n8n publish:workflow --id="jarvis${workflow}Event"
               done
-              n8n start &
               node /tmp/n8n-observations.mjs
               sleep 8
             '
