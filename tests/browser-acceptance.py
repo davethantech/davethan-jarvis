@@ -18,6 +18,7 @@ SPEECH_FIXTURE = """
     window.fixtureCancelled = 0;
     window.fixtureWakeTranscriptOnce = false;
     window.fixtureVoiceTranscriptOnce = false;
+    window.fixtureHoldSpeech = false;
     window.SpeechRecognition = class {
         start() {
             this.onsoundstart?.();
@@ -48,8 +49,20 @@ SPEECH_FIXTURE = """
     window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
     Object.defineProperty(window, 'speechSynthesis', {
         value: {
-            speak(utterance) { window.fixtureSpoken.push(utterance.text); utterance.onstart?.(); utterance.onend?.(); },
-            cancel() { window.fixtureCancelled++; },
+            speaking: false,
+            paused: false,
+            speak(utterance) {
+                window.fixtureSpoken.push(utterance.text);
+                this.speaking = true;
+                utterance.onstart?.();
+                if (!window.fixtureHoldSpeech) {
+                    utterance.onend?.();
+                    this.speaking = false;
+                }
+            },
+            cancel() { window.fixtureCancelled++; this.speaking = false; this.paused = false; },
+            pause() { this.paused = true; },
+            resume() { this.paused = false; },
             getVoices() { return []; }
         },
         configurable: true,
@@ -131,7 +144,7 @@ def exercise(origin, password):
         page.get_by_role('button', name='Save preferences').click()
         expect(page.get_by_role('status')).to_have_text('Preferences saved')
         page.evaluate("window.fixtureTranscript = 'Hey Jarvis, orchard'; window.fixtureRecognitionFailure = false; window.fixtureWakeTranscriptOnce = true")
-        page.get_by_role('button', name='Listen for “Hey Jarvis”').click()
+        page.get_by_role('button', name='Try “Hey Jarvis” in this tab').click()
         expect(page.get_by_label('Message', exact=True)).to_have_value('orchard')
         expect(page.locator('.assistant-transcript')).to_be_empty()
         page.get_by_label('Message', exact=True).fill('orchid')
@@ -142,10 +155,14 @@ def exercise(origin, password):
         expect(page.get_by_role('status')).to_have_text('Interrupted')
         assert page.evaluate('window.fixtureCancelled') > 0
 
-        page.evaluate("window.fixtureTranscript = 'Tell me more'; window.fixtureVoiceTranscriptOnce = true")
+        page.evaluate("window.fixtureTranscript = 'Tell me more'; window.fixtureVoiceTranscriptOnce = true; window.fixtureHoldSpeech = true")
         page.get_by_role('button', name='Start voice conversation').click()
         expect(page.get_by_text('Water the orchid weekly.', exact=False)).to_be_visible()
         assert any('Water the orchid weekly.' in spoken for spoken in page.evaluate('window.fixtureSpoken'))
+        page.get_by_role('button', name='Pause speech').click()
+        assert page.evaluate('window.speechSynthesis.paused')
+        page.get_by_role('button', name='Resume speech').click()
+        assert not page.evaluate('window.speechSynthesis.paused')
         page.get_by_role('button', name='Stop voice conversation').click()
         expect(page.get_by_role('status')).to_have_text('Voice conversation stopped')
 
