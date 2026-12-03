@@ -7,6 +7,7 @@ gate below has been satisfied.
 """
 import os
 import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -81,6 +82,8 @@ def evaluate(m=None, *, deep=False, verify_integrations=False):
          "detail": "Provision a stable audit HMAC key of at least 32 ASCII characters before writing production audit records."},
         {"id": "google_sso_enforced", "ready": _google_sso(),
          "detail": "Configure Google Workspace OIDC and set JARVIS_REQUIRE_GOOGLE_SSO=1 to disable password sign-in."},
+        {"id": "google_sso_live_login", "ready": _marker("JARVIS_GOOGLE_SSO_STATUS_FILE", 604800),
+         "detail": "Complete a successful Google Workspace sign-in within the last seven days."},
         {"id": "backup_health", "ready": _marker("JARVIS_BACKUP_STATUS_FILE", 108000),
          "detail": "Configure and verify a successful backup marker updated within 30 hours."},
         {"id": "off_host_backup_destination", "ready": (
@@ -118,9 +121,15 @@ def evaluate(m=None, *, deep=False, verify_integrations=False):
                     audit_ok = audit_status.get("status") == "verified"
                 state_dir = os.getenv("JARVIS_ARCHIVE_STATE_DIR", "").strip()
                 cursor = read(Path(state_dir) / "cursor.json", {"id": 0}) if state_dir else {"id": 0}
+                cursor_id = cursor.get("id", 0) if isinstance(cursor, dict) else -1
+                cutoff = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+                pending_old = db.execute(
+                    "SELECT 1 FROM audit WHERE id>? AND created<? LIMIT 1",
+                    (cursor_id, cutoff),
+                ).fetchone() if audit_ok and type(cursor_id) is int else True
                 archive_caught_up = bool(
-                    audit_ok and isinstance(cursor, dict)
-                    and cursor.get("id") == audit_status.get("head_id")
+                    audit_ok and type(cursor_id) is int and cursor_id <= (audit_status.get("head_id") or 0)
+                    and pending_old is None
                 )
             except Exception:
                 database_ok = False
@@ -132,7 +141,7 @@ def evaluate(m=None, *, deep=False, verify_integrations=False):
             {"id": "signed_audit_chain", "ready": audit_ok,
              "detail": "The live audit chain must verify with the configured signing key."},
             {"id": "audit_archive_caught_up", "ready": archive_caught_up,
-             "detail": "The immutable archive cursor must have reached the current signed audit-chain head."},
+             "detail": "All audit events older than two hours must be present in the verified immutable archive."},
         ])
 
     if verify_integrations:
