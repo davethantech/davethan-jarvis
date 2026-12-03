@@ -711,7 +711,7 @@ async function agentProfilesPage(pageContent) {
     const create=form([['name','text'],['department','text']],async values=>{
         await api('agent-profiles','POST',values);await page('agent profiles');
     });
-    create.querySelector('button').textContent='Create agent profile';
+    create.querySelector('button').textContent='Create profile';
     const departments=el('select');departments.name='department';departments.setAttribute('aria-label','department');
     ['operations','sales','support','projects','finance','hr','executive','devops','knowledge'].forEach(name=>departments.append(el('option',name)));
     create.elements.namedItem('department').replaceWith(departments);
