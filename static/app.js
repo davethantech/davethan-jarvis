@@ -365,7 +365,9 @@ async function approvalsPage(container) {
         const response = await api('approvals','POST',{action:values.action.trim(),payload});
         create.reset();
         await page('approvals');
-        showError(new Error('Approval request #' + response.id + ' submitted. It has not been executed.'));
+        const notice=el('p','Approval request #'+response.id+' submitted. It has not been executed.');
+        notice.className='success-message';
+        $('content').prepend(notice);
     });
     create.querySelector('input').placeholder = 'email.send, deployment.request or record.change';
     create.querySelector('textarea').placeholder = '{"key":"value"}';
@@ -1036,7 +1038,11 @@ function knowledgePage(container) {
         });
         add.querySelector('input').placeholder='Document title';
         add.querySelector('textarea').placeholder='Paste the approved document text…';
-        add.querySelectorAll('input')[1].placeholder='staff or admin';
+        const visibility=el('select');
+        visibility.name='visibility';
+        visibility.setAttribute('aria-label','visibility');
+        visibility.append(el('option','staff'),el('option','admin'));
+        add.elements.namedItem('visibility').replaceWith(visibility);
         add.querySelector('button').textContent='Save document';
         const index=form([['document_id','number']],async values=>{
             const result=await api('knowledge/index/'+encodeURIComponent(values.document_id),'POST');

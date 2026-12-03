@@ -254,3 +254,6 @@ body[data-theme=dark] .personal-assistant textarea{background:var(--surface-soft
 
 .agent-heading h3{margin:0;color:var(--ink-strong);font:700 14px Manrope,var(--font)}
 .service-health-item>p{margin:0;color:var(--muted);font-size:10px}
+
+.success-message{margin:0;padding:12px 15px;border:1px solid #bce8d0;border-radius:10px;background:#eaf8f0;color:#176b4d;font-size:12px;font-weight:700}
+body[data-theme=dark] .success-message{border-color:#276149;background:#173a31;color:#8de0b4}
