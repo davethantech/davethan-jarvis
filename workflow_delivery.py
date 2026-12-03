@@ -19,6 +19,8 @@ def enqueue(db, run_id):
 def dispatch(m):
     if os.getenv('JARVIS_WORKFLOW_DELIVERY_ENABLED') != '1':
         return False
+    from production_readiness import require_actions_enabled
+    require_actions_enabled(m)
     now = int(time.time())
     with m.db() as db:
         lock = lock_suffix(db)
