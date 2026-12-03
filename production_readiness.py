@@ -119,18 +119,18 @@ def evaluate(m=None, *, deep=False, verify_integrations=False):
                     database_ok = getattr(db, "dialect", "") == "postgresql"
                     audit_status = audit_integrity.verify(db)
                     audit_ok = audit_status.get("status") == "verified"
-                state_dir = os.getenv("JARVIS_ARCHIVE_STATE_DIR", "").strip()
-                cursor = read(Path(state_dir) / "cursor.json", {"id": 0}) if state_dir else {"id": 0}
-                cursor_id = cursor.get("id", 0) if isinstance(cursor, dict) else -1
-                cutoff = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
-                pending_old = db.execute(
-                    "SELECT 1 FROM audit WHERE id>? AND created<? LIMIT 1",
-                    (cursor_id, cutoff),
-                ).fetchone() if audit_ok and type(cursor_id) is int else True
-                archive_caught_up = bool(
-                    audit_ok and type(cursor_id) is int and cursor_id <= (audit_status.get("head_id") or 0)
-                    and pending_old is None
-                )
+                    state_dir = os.getenv("JARVIS_ARCHIVE_STATE_DIR", "").strip()
+                    cursor = read(Path(state_dir) / "cursor.json", {"id": 0}) if state_dir else {"id": 0}
+                    cursor_id = cursor.get("id", 0) if isinstance(cursor, dict) else -1
+                    cutoff = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+                    pending_old = db.execute(
+                        "SELECT 1 FROM audit WHERE id>? AND created<? LIMIT 1",
+                        (cursor_id, cutoff),
+                    ).fetchone() if audit_ok and type(cursor_id) is int else True
+                    archive_caught_up = bool(
+                        audit_ok and type(cursor_id) is int and cursor_id <= (audit_status.get("head_id") or 0)
+                        and pending_old is None
+                    )
             except Exception:
                 database_ok = False
                 audit_ok = False
