@@ -25,7 +25,8 @@ commit secrets or paste them into a chat.
 | `JARVIS_ALLOWED_HOSTS` | Exact comma-separated hostnames; no wildcard |
 | `JARVIS_REQUIRE_POSTGRES` | `1`, with a live PostgreSQL DSN in `JARVIS_DATABASE_URL` |
 | `JARVIS_AUDIT_HMAC_KEY` | Stable key, minimum 32 ASCII characters |
-| `JARVIS_REQUIRE_GOOGLE_SSO` | `1`, with Google OIDC configured and verified |
+| `JARVIS_REQUIRE_GOOGLE_SSO` | `1`, with Google OIDC configured and a successful Workspace sign-in verified |
+| `JARVIS_GOOGLE_SSO_STATUS_FILE` | Recent successful SSO callback marker (maximum age 7 days) |
 | `JARVIS_BACKUP_STATUS_FILE` | Fresh successful backup marker (maximum age 30 hours) |
 | `JARVIS_BACKUP_S3_URI`, `JARVIS_BACKUP_S3_OWNER` | Off-host S3 backup prefix and expected 12-digit AWS account owner; uploads are verified as SSE-S3 encrypted |
 | `JARVIS_RECOVERY_STATUS_FILE` | Successful restore-rehearsal marker (maximum age 7 days) |
@@ -34,8 +35,11 @@ commit secrets or paste them into a chat.
 
 The application also performs live database, signed-audit-chain and n8n API checks
 before any approved action executes. A stale or missing backup, recovery or archive
-marker closes the gate again. A failed check does not get bypassed by setting the
-action-enable flag.
+marker closes the gate again. Google SSO must complete at least one successful
+Workspace callback within the last seven days. Once SSO is required, the application
+rejects both new password sign-ins and previously issued password-authenticated
+sessions; only sessions issued by the Google callback are accepted. A failed check
+does not get bypassed by setting the action-enable flag.
 
 ## Backup and archive workers on the existing VPS
 
@@ -99,8 +103,8 @@ Remove `JARVIS_RESTORE_FILE` from the environment file after the rehearsal so a
 later service start cannot replay it.
 
 The restore command refuses a production database name, refuses a non-empty target,
-checks the dump checksum, restores transactionally, verifies the schema version and
-signed audit chain, and only then refreshes the recovery marker. The backup and
+checks the dump checksum, restores transactionally, verifies schema version 16 and
+the signed audit chain, and only then refreshes the recovery marker. The backup and
 restore rehearsal are separate operations; a successful dump alone never counts as
 a successful recovery test. The audit archive worker uses the configured
 Object-Lock bucket and verifies a retained receipt before advancing its cursor.
