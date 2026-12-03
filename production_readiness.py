@@ -32,8 +32,8 @@ def _postgres_dsn():
         parsed = urlsplit(value)
         return bool(parsed.hostname and parsed.path.strip("/"))
     # psycopg also accepts libpq keyword/value DSNs used by the deployment runbook.
-    return bool(re.search(r"(?:^|\\s)host=[^\\s]+", value) and
-                re.search(r"(?:^|\\s)(?:dbname|database)=[^\\s]+", value))
+    return bool(re.search(r"(?:^|\s)host=[^\s]+", value) and
+                re.search(r"(?:^|\s)(?:dbname|database)=[^\s]+", value))
 
 
 def _trusted_hosts():
@@ -41,7 +41,7 @@ def _trusted_hosts():
     hosts = [part.strip() for part in raw.split(",") if part.strip()]
     if not hosts or any(host == "*" or "://" in host or "/" in host for host in hosts):
         return False
-    return all(re.fullmatch(r"[A-Za-z0-9:.\\-]+", host) for host in hosts)
+    return all(re.fullmatch(r"[A-Za-z0-9:.\-]+", host) for host in hosts)
 
 
 def _google_sso():
