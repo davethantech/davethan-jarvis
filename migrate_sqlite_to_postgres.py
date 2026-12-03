@@ -148,10 +148,20 @@ def _copy_table(source, connection, table):
     if source_rows:
         column_sql = ", ".join('"' + column + '"' for column in columns)
         placeholders = ", ".join(["%s"] * len(columns))
-        sql = f'INSERT INTO "{table}" ({column_sql}) VALUES ({placeholders})'
         values = [tuple(row[column] for column in columns) for row in source_rows]
-        with connection.cursor() as cursor:
-            cursor.executemany(sql, values)
+        if table == "audit_chain":
+            # The PostgreSQL migration seeds singleton=1; copy the signed source
+            # chain state into that row rather than inserting a duplicate key.
+            assignments = ", ".join('"' + column + '"=%s' for column in columns if column != "singleton")
+            sql = f'UPDATE "audit_chain" SET {assignments} WHERE "singleton"=%s'
+            with connection.cursor() as cursor:
+                for row in source_rows:
+                    selected = tuple(row[column] for column in columns if column != "singleton")
+                    cursor.execute(sql, selected + (row["singleton"],))
+        else:
+            sql = f'INSERT INTO "{table}" ({column_sql}) VALUES ({placeholders})'
+            with connection.cursor() as cursor:
+                cursor.executemany(sql, values)
 
     select_columns = ", ".join('"' + column + '"' for column in columns)
     order_sql = ", ".join('"' + key + '"' for key in order)
