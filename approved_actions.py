@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 ACTION = 'record.status.change'
 NOTICE = 'notification.relay'
 RETRY_DELIVERY = 'workflow.delivery.retry'
+N8N_WORKFLOW = 'n8n.workflow.change'
 
 
 class StatusChange(BaseModel):
@@ -66,15 +67,88 @@ def install(m):
             m.audit(db, user['id'], 'approval.requested', {'id': row.lastrowid, 'action': action})
         return {'id': row.lastrowid, 'status': 'pending'}
 
+    def execute_n8n(approval_id, user):
+        # Commit an execution claim before making the external request. A timeout or
+        # process crash must never cause an automatic second webhook invocation.
+        with m.db() as db:
+            lock = lock_suffix(db)
+            approval = db.execute('SELECT * FROM approvals WHERE id=?' + lock, (approval_id,)).fetchone()
+            if not approval:
+                raise HTTPException(404, 'Approval not found')
+            if approval['action'] != N8N_WORKFLOW:
+                raise HTTPException(409, 'Approval action changed')
+            if approval['actor'] == approval['reviewer'] or approval['reviewer'] is None:
+                raise HTTPException(403, 'Independent approval required')
+            people = {row['id']: row['role'] for row in db.execute('''SELECT id,role FROM users
+                WHERE active=1 AND id IN (?,?,?) ORDER BY id''' + lock,
+                (user['id'], approval['actor'], approval['reviewer']))}
+            if ('manage' not in m.ROLES.get(people.get(user['id']), set())
+                or 'manage' not in m.ROLES.get(people.get(approval['actor']), set())
+                or 'approve' not in m.ROLES.get(people.get(approval['reviewer']), set())):
+                raise HTTPException(403, 'Approval participants no longer have permission')
+            raw = approval['payload']
+            if not hmac.compare_digest(approval['payload_hash'], m.digest(N8N_WORKFLOW + '|' + raw)):
+                raise HTTPException(409, 'Approved payload changed')
+            saved = db.execute('SELECT result FROM approval_results WHERE approval_id=?',
+                               (approval_id,)).fetchone()
+            if saved:
+                result = json.loads(saved['result'])
+                if approval['status'] == 'executing':
+                    db.execute("UPDATE approvals SET status='executed' WHERE id=?", (approval_id,))
+                return {'id': approval_id, 'status': 'executed', 'result': result, 'repeated': True}
+            if approval['status'] == 'executed':
+                return {'id': approval_id, 'status': 'executed', 'result': None, 'repeated': True}
+            if approval['status'] != 'approved':
+                raise HTTPException(409, 'Approval is not executable; reconcile any prior execution before retrying')
+            claimed = db.execute("UPDATE approvals SET status='executing' WHERE id=? AND status='approved'",
+                                 (approval_id,))
+            if claimed.rowcount != 1:
+                raise HTTPException(409, 'Approval is already being executed')
+            m.audit(db, user['id'], 'approval.execution_started', {
+                'id': approval_id, 'action': N8N_WORKFLOW,
+                'requester': approval['actor'], 'reviewer': approval['reviewer'],
+            })
+        try:
+            from n8n_lifecycle import perform_approved
+            result = perform_approved(m, approval, user)
+            with m.db() as db:
+                db.execute("INSERT INTO approval_results(approval_id,result,created) VALUES(?,?,?)",
+                           (approval_id, json.dumps(result, sort_keys=True), m.now()))
+                m.audit(db, user['id'], 'n8n.workflow.' + result['operation'], {
+                    'approval_id': approval_id, 'workflow_id': result['workflow_id'],
+                    'requester': approval['actor'], 'reviewer': approval['reviewer'],
+                })
+                db.execute("UPDATE approvals SET status='executed' WHERE id=? AND status='executing'",
+                           (approval_id,))
+                m.audit(db, user['id'], 'approval.executed', {
+                    'id': approval_id, 'action': N8N_WORKFLOW,
+                    'requester': approval['actor'], 'reviewer': approval['reviewer'],
+                })
+            return {'id': approval_id, 'status': 'executed', 'result': result, 'repeated': False}
+        except Exception as error:
+            with m.db() as db:
+                db.execute("UPDATE approvals SET status='failed' WHERE id=? AND status='executing'",
+                           (approval_id,))
+                m.audit(db, user['id'], 'approval.execution_failed', {
+                    'id': approval_id, 'action': N8N_WORKFLOW,
+                    'error_type': type(error).__name__,
+                })
+            raise
+
     @m.app.post('/api/approvals/{approval_id}/execute')
     def execute(approval_id: int, user=Depends(m.perm('manage'))):
+        with m.db() as lookup:
+            action_row = lookup.execute('SELECT action FROM approvals WHERE id=?',
+                                        (approval_id,)).fetchone()
+        if action_row and action_row['action'] == N8N_WORKFLOW:
+            return execute_n8n(approval_id, user)
         with m.db() as db:
             lock = lock_suffix(db)
             approval = db.execute('SELECT * FROM approvals WHERE id=?' + lock, (approval_id,)).fetchone()
             if not approval:
                 raise HTTPException(404, 'Approval not found')
             action = approval['action']
-            if action not in {ACTION, NOTICE, RETRY_DELIVERY}:
+            if action not in {ACTION, NOTICE, RETRY_DELIVERY, N8N_WORKFLOW}:
                 raise HTTPException(409, 'This action has no execution adapter')
             if approval['status'] not in {'approved', 'executed'}:
                 raise HTTPException(409, 'Independent approval required')
@@ -91,6 +165,12 @@ def install(m):
             if not hmac.compare_digest(approval['payload_hash'], m.digest(action + '|' + raw)):
                 raise HTTPException(409, 'Approved payload changed')
             if approval['status'] == 'executed':
+                if action == N8N_WORKFLOW:
+                    saved = db.execute('SELECT result FROM approval_results WHERE approval_id=?',
+                                       (approval_id,)).fetchone()
+                    return {'id': approval_id, 'status': 'executed',
+                            'result': json.loads(saved['result']) if saved else None,
+                            'repeated': True}
                 return {'id': approval_id, 'status': 'executed', 'repeated': True}
             if action == RETRY_DELIVERY:
                 try:

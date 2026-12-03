@@ -45,9 +45,13 @@ def cosine(a,b):
     return sum(x*y for x,y in zip(a,b))/(math.sqrt(sum(x*x for x in a))*math.sqrt(sum(y*y for y in b)) or 1)
 
 def n8n_status():
-    enabled('JARVIS_N8N_ENABLED'); key,=config('N8N_API_KEY')
-    r=httpx.get('http://127.0.0.1:5678/api/v1/workflows',headers={'X-N8N-API-KEY':key},params={'limit':100},timeout=10,follow_redirects=False);r.raise_for_status()
-    return [{'id':x['id'],'name':x['name'],'active':x['active']} for x in r.json()['data']]
+    from n8n_lifecycle import _request
+    payload = _request('GET', '/workflows', params={'limit': 100})
+    rows = payload.get('data')
+    if not isinstance(rows, list):
+        raise ValueError('Unexpected n8n workflow response')
+    return [{'id': str(x['id']), 'name': str(x['name']),
+             'active': bool(x.get('active', False))} for x in rows]
 
 def google_claims(token,nonce,client,domain):
     import jwt
@@ -63,7 +67,26 @@ def install(m):
     app=m.app
     @app.get('/api/integrations')
     def status(u=Depends(m.perm('manage'))):
-        return {x:{'enabled':os.getenv(k)=='1','verified':False} for x,k in [('google','JARVIS_GOOGLE_ENABLED'),('mail','JARVIS_MAIL_ENABLED'),('semantic','JARVIS_EMBEDDINGS_ENABLED'),('n8n','JARVIS_N8N_ENABLED')]}
+        result = {
+            x: {'enabled': os.getenv(k) == '1', 'verified': False}
+            for x, k in [
+                ('google', 'JARVIS_GOOGLE_ENABLED'),
+                ('mail', 'JARVIS_MAIL_ENABLED'),
+                ('semantic', 'JARVIS_EMBEDDINGS_ENABLED'),
+                ('n8n', 'JARVIS_N8N_ENABLED'),
+            ]
+        }
+        if result['n8n']['enabled']:
+            try:
+                workflows = n8n_status()
+                result['n8n'].update({
+                    'verified': True,
+                    'status': 'connected',
+                    'workflow_count': len(workflows),
+                })
+            except HTTPException:
+                result['n8n'].update({'verified': False, 'status': 'unavailable'})
+        return result
     @app.get('/api/mail/preview')
     def mail(u=Depends(m.perm('manage'))):
         try: return mail_preview()

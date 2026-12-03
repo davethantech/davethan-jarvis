@@ -85,6 +85,9 @@ def exercise(origin, password):
         page.goto(origin)
         login(page, 'admin@test.invalid', password)
 
+        expect(page.get_by_role('button', name='N8n workflows', exact=True)).to_be_visible()
+        page.get_by_role('button', name='N8n workflows', exact=True).click()
+        expect(page.get_by_text('Could not read the live n8n workflow inventory.', exact=False)).to_be_visible()
         page.get_by_role('button', name='Knowledge', exact=True).click()
         page.get_by_label('title', exact=True).fill('Orchid handbook')
         page.get_by_label('body', exact=True).fill('Water the orchid weekly.')
@@ -160,9 +163,9 @@ def exercise(origin, password):
         expect(page.get_by_text('Water the orchid weekly.', exact=False)).to_be_visible()
         assert any('Water the orchid weekly.' in spoken for spoken in page.evaluate('window.fixtureSpoken'))
         page.get_by_role('button', name='Pause speech').click()
-        assert page.evaluate('window.speechSynthesis.paused')
+        page.wait_for_function('window.speechSynthesis.paused', timeout=3000)
         page.get_by_role('button', name='Resume speech').click()
-        assert not page.evaluate('window.speechSynthesis.paused')
+        page.wait_for_function('!window.speechSynthesis.paused', timeout=3000)
         page.get_by_role('button', name='Stop voice conversation').click()
         expect(page.get_by_role('status')).to_have_text('Voice conversation stopped')
 
@@ -216,6 +219,7 @@ def exercise(origin, password):
         login(page, 'employee@test.invalid', password)
         expect(page.get_by_role('button', name='Agent profiles')).to_have_count(0)
         expect(page.get_by_role('button', name='Workflow history')).to_have_count(0)
+        expect(page.get_by_role('button', name='N8n workflows', exact=True)).to_have_count(0)
         expect(page.get_by_role('button', name='Operations health', exact=True)).to_have_count(0)
         page.evaluate('navigator.serviceWorker.ready')
         assert page.evaluate("""async () => {

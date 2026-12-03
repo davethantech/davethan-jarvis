@@ -118,6 +118,12 @@ CREATE INDEX IF NOT EXISTS conversation_turns_parent ON conversation_turns(conve
         arguments TEXT, PRIMARY KEY(lease,call_id)
     );
 """),
+(15, """
+    CREATE TABLE approval_results(
+        approval_id INTEGER PRIMARY KEY REFERENCES approvals(id) ON DELETE CASCADE,
+        result TEXT NOT NULL, created TEXT NOT NULL
+    );
+"""),
 )
 ID_TABLES = frozenset(('users','records','audit','documents','approvals','messages','workflow_runs','agent_profiles','agent_runs','conversations','conversation_turns','agent_tasks','agent_jobs','desktop_requests'))
 
