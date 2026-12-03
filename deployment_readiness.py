@@ -43,7 +43,7 @@ def assess(m, *, verify_n8n=False):
     ))
 
     allowed_hosts = [x.strip() for x in os.getenv("JARVIS_ALLOWED_HOSTS", "").split(",") if x.strip()]
-    host_ok = bool(allowed_hosts) and "*" not in allowed_hosts
+    host_ok = "jarvis.davethan.tech" in allowed_hosts and "*" not in allowed_hosts
     checks.append(_check(
         "trusted_hosts", "Restricted host allow-list", host_ok,
         "Set JARVIS_ALLOWED_HOSTS to the exact public hostnames; wildcard hosts are not accepted."
