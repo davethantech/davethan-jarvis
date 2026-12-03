@@ -23,6 +23,7 @@ def test_readiness_requires_verified_production_configuration(monkeypatch):
         "JARVIS_SECURE_COOKIE": "1",
         "JARVIS_ALLOWED_HOSTS": "jarvis.davethan.tech",
         "JARVIS_REQUIRE_POSTGRES": "1",
+        "JARVIS_DATABASE_URL": "postgresql://fixture:fixture@127.0.0.1:5432/jarvis",
         "JARVIS_AUDIT_HMAC_KEY": "a" * 48,
         "JARVIS_GOOGLE_ENABLED": "1",
         "GOOGLE_CLIENT_ID": "client-id",
