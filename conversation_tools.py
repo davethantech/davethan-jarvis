@@ -52,8 +52,8 @@ TOOL_SCHEMA = [
         "parameters": {"type": "object", "properties": {
             "operation": {"type": "string", "enum": ["create", "update", "publish", "unpublish", "trigger"]},
             "workflow_id": {"type": ["string", "null"]},
-            "workflow": {"type": ["object", "null"], "additionalProperties": true},
-            "payload": {"type": ["object", "null"], "additionalProperties": true}
+            "workflow": {"type": ["object", "null"], "additionalProperties": True},
+            "payload": {"type": ["object", "null"], "additionalProperties": True}
         }, "required": ["operation", "workflow_id", "workflow", "payload"], "additionalProperties": false}
     }},
     {"type": "function", "function": {
