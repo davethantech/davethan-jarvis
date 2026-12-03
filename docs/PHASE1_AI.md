@@ -1,34 +1,36 @@
 # Phase 1 — AI intelligence foundation
 
-## Scope in this change
+## Provider strategy
 
-- Adds an OpenAI Responses API adapter using the existing HTTPX dependency.
-- Adds bounded conversational context from the last eight locally stored turns.
-- Keeps conversation history in the JARVIS database; provider-side response storage is disabled with `store: false`.
-- Does not expose tools or external actions to the model.
-- Sends staff-visible document excerpts to the provider only when `JARVIS_RAG_EXTERNAL_ENABLED=1`; admin-only documents are never sent by this adapter.
-- Keeps the current local retrieval behavior when hosted AI is disabled.
-- Records the provider mode and source IDs in the existing audit trail.
+The default provider is a locally hosted Ollama instance on the same Ubuntu VPS. No OpenAI API key or ChatGPT subscription is required for local inference.
 
-## Configuration
+- `JARVIS_AI_ENABLED=1` enables the AI conversation path.
+- `JARVIS_LLM_PROVIDER=ollama` selects the local provider (default).
+- `JARVIS_OLLAMA_URL=http://127.0.0.1:11434` is the only accepted Ollama network location.
+- `JARVIS_OLLAMA_MODEL=qwen2.5:1.5b` selects the initial small model.
+- `JARVIS_LLM_PROVIDER=openai` selects the optional OpenAI Responses API adapter and requires an API key plus `OPENAI_MODEL`.
 
-The following must be configured by an authorised operator:
+## Conversation context and data handling
 
-- `JARVIS_AI_ENABLED=1`
-- `OPENAI_MODEL` set to a model enabled for the Responses API in the organisation's API project
-- `OPENAI_API_KEY` supplied through systemd credentials, not committed to source control or placed in browser JavaScript
+- The last eight locally persisted prompt/reply pairs are sent to the selected provider as bounded context.
+- Conversation history remains in the JARVIS database.
+- Ollama inference runs on the VPS loopback interface; authorised excerpts selected by JARVIS may be supplied to the local model.
+- For the optional OpenAI provider, staff-visible document excerpts are sent only when `JARVIS_RAG_EXTERNAL_ENABLED=1`; admin-only documents are never sent by this adapter.
+- OpenAI Responses API requests set `store=false`.
+- API credentials are never committed to source control or exposed to browser JavaScript.
 
-Keep `JARVIS_RAG_EXTERNAL_ENABLED=0` until the data owner explicitly approves sending staff-visible document excerpts to the configured provider. Do not enable external embeddings or other integrations as part of this change.
+## Safety boundaries
 
-## Data handling
+- No tools or external actions are exposed to the model in this phase.
+- The model cannot access the shell, browser, email, deployment, or databases directly.
+- Existing governed agent tools remain separately permission-checked.
+- Model output may be wrong; consequential decisions require human review.
+- Keep Ollama bound to loopback and do not publish port 11434 through Nginx or the firewall.
 
-Conversation prompts and replies are stored in the existing JARVIS database so the application can rebuild bounded context on later turns. The adapter sends at most eight previous prompt/reply pairs and the current prompt. It sets `store=false` on Responses API requests. Provider API data handling and retention settings must still be reviewed by the organisation before confidential content is used.
+## VPS sizing
 
-## Limits and non-goals
+The initial target model is Qwen 2.5 1.5B quantized. It is a modest starting point for a shared CPU-only VPS, not a high-capability reasoning model. Measure actual memory, latency and concurrent load before considering a larger model. Do not load a 7B+ model on the current shared host without a capacity review.
 
-- This is not unrestricted autonomous execution.
-- No shell, browser, email, deployment, database-write, or other action tools are exposed to the model.
-- The existing governed agent tools remain separate and permission-checked.
-- The model may still make mistakes; outputs must be reviewed for consequential decisions.
-- Provider usage and spending limits must be configured and monitored in the provider project before enabling hosted AI for users.
-- Production security, identity, multi-tenant isolation, operational monitoring, and full evaluation remain separate work.
+## Non-goals
+
+This change is not unrestricted autonomy, production certification, or a substitute for security review, identity hardening, monitoring, backup/restore testing, and load testing.
