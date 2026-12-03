@@ -1,7 +1,29 @@
-# Development database and intelligence changes
+# Database persistence and production migration
 
-SQLite remains the default. For a **disposable development PostgreSQL database** with pgvector preinstalled, set JARVIS_DATABASE_URL in the process environment. Startup applies numbered migrations transactionally. The database administrator must provision the vector extension separately. No production database or automatic data migration is authorised. Existing SQLite data is not copied to PostgreSQL by this change.
+SQLite remains the default for development and for the current VPS until the
+explicit production migration is completed. Startup applies numbered migrations
+transactionally.
 
-The vector table is schema scaffolding only: embedding persistence and vector similarity queries are not implemented. The new RAG route retrieves authorised text locally; hosted generation requires explicit opt-in and excludes admin documents. Hosted citations are not validated. Agent runs perform deterministic read-only departmental summaries; they do not execute external tools or autonomous actions.
+Production activation requires a dedicated PostgreSQL database with pgvector
+provisioned by a database administrator. The repository includes the guarded
+`migrate_sqlite_to_postgres.py` utility for a quiesced SQLite source and a fresh,
+empty PostgreSQL target. It verifies source integrity, foreign keys, per-table row
+counts and hashes, identity sequences, and the signed audit chain. It deliberately
+does not migrate browser sessions, login throttles or in-flight OIDC states, so
+users must authenticate again. See [Production activation](PRODUCTION_ACTIVATION.md)
+before performing that operation.
 
-Test both database backends before staging. The SQLite tests are included; PostgreSQL runtime validation remains necessary.
+Migration 16 records whether each session was issued by local password or Google
+Workspace. Once Workspace SSO is required, old password-authenticated sessions are
+rejected and only Google-authenticated sessions are accepted.
+
+The vector tables remain schema scaffolding: persistent embeddings and similarity
+queries are not implemented. The RAG route retrieves authorised text locally;
+hosted generation requires explicit opt-in and excludes admin documents. Hosted
+citations are not validated. Agent runs perform deterministic read-only
+departmental summaries; they do not execute arbitrary shell, SQL, HTTP, or
+unreviewed external actions.
+
+SQLite and disposable PostgreSQL migration behavior are exercised in CI. The live
+VPS still requires the documented data migration, backup/restore rehearsal, SSO,
+audit archive and provider acceptance before production actions are enabled.
