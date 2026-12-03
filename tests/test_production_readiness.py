@@ -15,7 +15,7 @@ def test_production_readiness_is_pending_by_default(clients, monkeypatch):
         "production_mode", "explicit_action_enablement", "secure_session_cookie",
         "trusted_host_allowlist", "postgresql", "audit_signing_key",
         "google_sso_enforced", "backup_health", "recovery_health",
-        "immutable_audit_archive", "n8n_configuration",
+        "immutable_audit_archive", "off_host_backup_destination", "n8n_configuration",
     }.issubset(missing)
     assert admin.get("/api/production/readiness").status_code == 200
     assert employee.get("/api/production/readiness").status_code == 403
