@@ -1,15 +1,20 @@
-"""Owner-scoped, local-only conversational retrieval."""
+"""Owner-scoped conversational retrieval with bounded, persistent AI context."""
 import json
+import os
+
 from fastapi import Depends, HTTPException
 from starlette.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from enterprise import rank
 
+
 class NewConversation(BaseModel):
-    title:str=Field(min_length=1,max_length=200)
+    title: str = Field(min_length=1, max_length=200)
+
 
 class Turn(BaseModel):
-    prompt:str=Field(min_length=1,max_length=4000)
+    prompt: str = Field(min_length=1, max_length=4000)
+
 
 def install(m):
     def owned(c, cid, u, *, writing=False):
@@ -20,68 +25,114 @@ def install(m):
             else:
                 c.execute('BEGIN IMMEDIATE')
         row = c.execute(sql, (cid, u['id'])).fetchone()
-        if not row: raise HTTPException(404,'Conversation not found')
+        if not row:
+            raise HTTPException(404, 'Conversation not found')
         return row
 
     @m.app.post('/api/conversations')
-    def create(b:NewConversation,u=Depends(m.perm('chat'))):
+    def create(b: NewConversation, u=Depends(m.perm('chat'))):
         with m.db() as c:
-            cid=c.execute('INSERT INTO conversations(owner,title,created) VALUES(?,?,?)',(u['id'],b.title,m.now())).lastrowid
-            m.audit(c,u['id'],'conversation.created',{'id':cid})
-        return {'id':cid}
+            cid = c.execute(
+                'INSERT INTO conversations(owner,title,created) VALUES(?,?,?)',
+                (u['id'], b.title, m.now()),
+            ).lastrowid
+            m.audit(c, u['id'], 'conversation.created', {'id': cid})
+        return {'id': cid}
 
     @m.app.get('/api/conversations')
     def listing(u=Depends(m.perm('chat'))):
         with m.db() as c:
-            return [dict(r) for r in c.execute('SELECT id,title,created FROM conversations WHERE owner=? ORDER BY id DESC LIMIT 100',(u['id'],))]
+            return [dict(r) for r in c.execute(
+                'SELECT id,title,created FROM conversations WHERE owner=? ORDER BY id DESC LIMIT 100',
+                (u['id'],),
+            )]
 
     @m.app.get('/api/conversations/{cid}')
-    def history(cid:int,u=Depends(m.perm('chat'))):
+    def history(cid: int, u=Depends(m.perm('chat'))):
         with m.db() as c:
-            owned(c,cid,u)
-            # Recheck current document permissions before returning historical text.
-            rows=c.execute('SELECT id,prompt,answer,sources,created FROM conversation_turns WHERE conversation_id=? ORDER BY id DESC LIMIT 100',(cid,)).fetchall()
-            output=[]
+            owned(c, cid, u)
+            rows = c.execute(
+                'SELECT id,prompt,answer,sources,created FROM conversation_turns '
+                'WHERE conversation_id=? ORDER BY id DESC LIMIT 100',
+                (cid,),
+            ).fetchall()
+            output = []
             for row in reversed(rows):
-                item=dict(row)
-                ids=json.loads(item.pop('sources'))
-                allowed=all(c.execute('SELECT id FROM documents WHERE id=? AND (visibility=? OR ?=1)',(doc_id,'staff',int(u['role']=='admin'))).fetchone() for doc_id in ids)
-                if not allowed: item['answer']='Historical answer withheld because source access changed.'
+                item = dict(row)
+                ids = json.loads(item.pop('sources'))
+                allowed = all(c.execute(
+                    'SELECT id FROM documents WHERE id=? AND (visibility=? OR ?=1)',
+                    (doc_id, 'staff', int(u['role'] == 'admin')),
+                ).fetchone() for doc_id in ids)
+                if not allowed:
+                    item['answer'] = 'Historical answer withheld because source access changed.'
                 output.append(item)
             return output
 
     def voice_context(cid, user):
         with m.db() as db:
             owned(db, cid, user)
-            rows = db.execute("""SELECT answer,sources FROM conversation_turns
-                WHERE conversation_id=? ORDER BY id DESC LIMIT 4""", (cid,)).fetchall()
+            rows = db.execute(
+                """SELECT answer,sources FROM conversation_turns
+                WHERE conversation_id=? ORDER BY id DESC LIMIT 4""", (cid,),
+            ).fetchall()
             safe = []
             for row in reversed(rows):
                 ids = json.loads(row['sources'])
-                if ids and all(db.execute("SELECT id FROM documents WHERE id=? AND visibility='staff'",
-                                          (source,)).fetchone() for source in ids):
+                if ids and all(db.execute(
+                    "SELECT id FROM documents WHERE id=? AND visibility='staff'", (source,),
+                ).fetchone() for source in ids):
                     safe.append({'answer': row['answer'][:650], 'source_ids': ids})
             return safe
 
     m.voice_services['context'] = voice_context
 
-    @m.app.post('/api/conversations/{cid}/turns')
-    def turn(cid:int,b:Turn,u=Depends(m.perm('chat'))):
-        return record_turn(cid, b, u)[0]
-
     def record_turn(cid, b, u, personal=False):
+        # Read and authorise first. Do not hold a database write lock during a model call.
         with m.db() as c:
-            owned(c, cid, u, writing=True)
-            prior=c.execute('SELECT prompt FROM conversation_turns WHERE conversation_id=? ORDER BY id DESC LIMIT 3',(cid,)).fetchall()
-            query=b.prompt+' '+ ' '.join(r['prompt'] for r in prior)
-            docs=[dict(r) for r in c.execute('SELECT * FROM documents WHERE visibility=? OR ?=1 ORDER BY id DESC LIMIT 500',('staff',int(u['role']=='admin')))]
-            matches=rank(query[:12000],docs)
-            sources=[d['id'] for d in matches]
+            owned(c, cid, u)
+            prior = c.execute(
+                'SELECT prompt,answer FROM conversation_turns WHERE conversation_id=? '
+                'ORDER BY id DESC LIMIT 8', (cid,),
+            ).fetchall()
+            prior = [dict(row) for row in reversed(prior)]
+            query = b.prompt + ' ' + ' '.join(row['prompt'] for row in prior[-3:])
+            docs = [dict(r) for r in c.execute(
+                'SELECT * FROM documents WHERE visibility=? OR ?=1 ORDER BY id DESC LIMIT 500',
+                ('staff', int(u['role'] == 'admin')),
+            )]
+            matches = rank(query[:12000], docs)
+
             style = 'focused'
             if personal:
-                saved = c.execute('SELECT preferences FROM assistant_preferences WHERE owner=?', (u['id'],)).fetchone()
+                saved = c.execute(
+                    'SELECT preferences FROM assistant_preferences WHERE owner=?', (u['id'],),
+                ).fetchone()
                 if saved:
                     style = json.loads(saved['preferences']).get('mode', 'focused')
+
+        sources = []
+        if os.getenv('JARVIS_AI_ENABLED') == '1':
+            provider_sources = []
+            if os.getenv('JARVIS_RAG_EXTERNAL_ENABLED') == '1':
+                # Only staff-visible excerpts may leave the VPS. Admin-only documents stay local.
+                provider_sources = [
+                    {'id': d['id'], 'title': d['title'], 'excerpt': d['body'],
+                     'visibility': d['visibility']}
+                    for d in matches if d['visibility'] == 'staff'
+                ][:4]
+                sources = [d['id'] for d in provider_sources]
+            try:
+                from llm_provider import generate, ProviderFailure, ProviderNotConfigured
+                answer = generate(b.prompt, prior, provider_sources)
+                mode = 'openai_responses; local conversation history'
+                if provider_sources:
+                    mode += '; authorised staff excerpts supplied'
+            except ProviderNotConfigured as error:
+                raise HTTPException(503, str(error))
+            except ProviderFailure:
+                raise HTTPException(502, 'AI provider request failed')
+        else:
             limit = 360 if style == 'executive' else 1200
             blocks = []
             for source in matches:
@@ -90,32 +141,54 @@ def install(m):
                     excerpt += '…'
                 blocks.append(f"[{source['id']}] {source['title']}: {excerpt}")
             if not blocks:
-                blocks=['No matching authorised documents.']
+                blocks = ['No matching authorised documents.']
             elif style == 'executive':
-                blocks.insert(0, f'Executive summary. {len(sources)} authorised sources.')
+                blocks.insert(0, f'Executive summary. {len(matches)} authorised sources.')
             elif style == 'conversational':
                 blocks.insert(0, 'Here is what I found in your authorised sources.')
-            answer='\n\n'.join(blocks)
-            tid=c.execute('INSERT INTO conversation_turns(conversation_id,prompt,answer,sources,created) VALUES(?,?,?,?,?)',(cid,b.prompt,answer,json.dumps(sources),m.now())).lastrowid
-            m.audit(c,u['id'],'conversation.turn',{'conversation_id':cid,'turn_id':tid,'source_ids':sources})
-        return {'id':tid,'answer':answer,'sources':sources,'mode':'local contextual retrieval'}, blocks
+            answer = '\\n\\n'.join(blocks)
+            sources = [d['id'] for d in matches]
+            mode = 'local contextual retrieval'
+
+        # Recheck ownership before persisting; a conversation could have been deleted
+        # while the external model request was in flight.
+        with m.db() as c:
+            owned(c, cid, u, writing=True)
+            tid = c.execute(
+                'INSERT INTO conversation_turns(conversation_id,prompt,answer,sources,created) '
+                'VALUES(?,?,?,?,?)',
+                (cid, b.prompt, answer, json.dumps(sources), m.now()),
+            ).lastrowid
+            m.audit(c, u['id'], 'conversation.turn', {
+                'conversation_id': cid, 'turn_id': tid, 'source_ids': sources, 'mode': mode,
+            })
+        return {'id': tid, 'answer': answer, 'sources': sources, 'mode': mode}, [answer]
+
+    @m.app.post('/api/conversations/{cid}/turns')
+    def turn(cid: int, b: Turn, u=Depends(m.perm('chat'))):
+        return record_turn(cid, b, u)[0]
 
     @m.app.post('/api/conversations/{cid}/stream')
-    def stream(cid:int,b:Turn,u=Depends(m.perm('chat'))):
+    def stream(cid: int, b: Turn, u=Depends(m.perm('chat'))):
         result, blocks = record_turn(cid, b, u, personal=True)
 
         def events():
             for index, block in enumerate(blocks):
-                yield json.dumps({'type':'text', 'text': ('\n\n' if index else '') + block}) + '\n'
-            yield json.dumps({'type':'done', 'id':result['id'], 'sources':result['sources']}) + '\n'
+                yield json.dumps({'type': 'text', 'text': ('\\n\\n' if index else '') + block}) + '\\n'
+            yield json.dumps({
+                'type': 'done', 'id': result['id'], 'sources': result['sources'],
+                'mode': result['mode'],
+            }) + '\\n'
 
-        return StreamingResponse(events(), media_type='application/x-ndjson',
-                                 headers={'X-Accel-Buffering':'no'})
+        return StreamingResponse(
+            events(), media_type='application/x-ndjson',
+            headers={'X-Accel-Buffering': 'no'},
+        )
 
     @m.app.delete('/api/conversations/{cid}')
-    def remove(cid:int,u=Depends(m.perm('chat'))):
+    def remove(cid: int, u=Depends(m.perm('chat'))):
         with m.db() as c:
             owned(c, cid, u, writing=True)
-            c.execute('DELETE FROM conversations WHERE id=? AND owner=?',(cid,u['id']))
-            m.audit(c,u['id'],'conversation.deleted',{'id':cid})
-        return {'deleted':True}
+            c.execute('DELETE FROM conversations WHERE id=? AND owner=?', (cid, u['id']))
+            m.audit(c, u['id'], 'conversation.deleted', {'id': cid})
+        return {'deleted': True}
