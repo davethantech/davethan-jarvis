@@ -80,3 +80,12 @@ def test_public_network_disabled(clients,monkeypatch):
     assert a.get('/api/github/public').status_code==503
     assert a.get('/api/monitor/public').status_code==503
     assert e.get('/api/github/public').status_code==403
+
+
+def test_local_password_login_can_be_disabled_for_sso_only_production(monkeypatch):
+    monkeypatch.setenv('JARVIS_LOCAL_LOGIN_ENABLED', '0')
+    response = TestClient(m.app).post('/api/login', json={
+        'email': 'admin@test.invalid', 'password': 'very-long-test-password',
+    })
+    assert response.status_code == 403
+    assert 'Google Workspace' in response.json()['detail']
