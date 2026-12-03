@@ -66,7 +66,6 @@ backup() {
     (cd "$BACKUP_DIR" && sha256sum -c "$(basename "$target").sha256")
 
     remote_object="${remote%/}/$(basename "$target")"
-    aws s3 cp "$target" "$remote_object" --only-show-errors --sse AES256 --expected-bucket-owner "$owner"
     bucket="$(python3 - "$remote" <<'PY'
 import sys
 from urllib.parse import urlsplit
@@ -82,9 +81,12 @@ from urllib.parse import urlsplit
 print(urlsplit(sys.argv[1]).path.lstrip('/'))
 PY
 )"
+    # Verify bucket ownership before transferring any database content.
+    aws s3api get-bucket-location --bucket "$bucket" --expected-bucket-owner "$owner" >/dev/null
+    aws s3 cp "$target" "$remote_object" --only-show-errors --sse AES256
     encryption="$(aws s3api head-object --bucket "$bucket" --key "$key" --expected-bucket-owner "$owner" --query ServerSideEncryption --output text)"
     [[ "$encryption" == AES256 ]] || { echo 'Remote backup encryption could not be verified' >&2; return 1; }
-    aws s3 cp "$target.sha256" "$remote_object.sha256" --only-show-errors --sse AES256 --expected-bucket-owner "$owner"
+    aws s3 cp "$target.sha256" "$remote_object.sha256" --only-show-errors --sse AES256
     mark "$fail_marker" ok
     fail_marker=""
     echo "Backup verified locally and in S3: $remote_object"
