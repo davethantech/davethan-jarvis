@@ -45,14 +45,37 @@ to be missing. Do not change `JARVIS_DATABASE_URL` or set
 `JARVIS_REQUIRE_POSTGRES=1` until a verified SQLite-to-PostgreSQL migration has
 been completed and the row counts and audit history have been reconciled.
 
-Before the migration, take a database backup and stop the JARVIS service to prevent
-writes during the copy. The first production audit key must be retained in the
-approved secret store. For a legacy database that has no signatures yet, the new
-`python -m audit_integrity bootstrap-existing` command signs the existing audit
-rows once as an activation baseline. This proves integrity from that baseline
-forward; it does not prove that historical records were unmodified before the
-baseline was created. The command refuses to overwrite a partial or already-signed
-chain.
+The repository includes `migrate_sqlite_to_postgres.py` for a guarded,
+one-time migration into a **fresh, empty PostgreSQL database** on the same VPS.
+It checks the SQLite integrity and foreign keys, requires the latest schema,
+copies business data in dependency order, verifies row counts and per-table SHA-256
+digests, resets PostgreSQL identity sequences, verifies the signed audit chain and
+creates a private SQLite backup. It intentionally does not copy browser sessions,
+login throttles or in-flight OIDC states; users must sign in again.
+
+Before migration, install PostgreSQL 16 and pgvector on the existing VPS, create a
+restricted application role and a brand-new database, and install the vector
+extension as the database administrator. Stop JARVIS so SQLite has no writers.
+Load the database DSN into the root shell without printing it, then run the script
+from the deployed release:
+
+```bash
+set -a
+. /etc/jarvis/jarvis.env
+set +a
+/opt/jarvis/venv/bin/python /opt/jarvis/app/migrate_sqlite_to_postgres.py \
+  --source /var/lib/jarvis/jarvis.db \
+  --backup /opt/jarvis/backups/pre-postgres-migration.db \
+  --source-quiesced --sign-audit-baseline
+```
+
+Use `--sign-audit-baseline` only when the existing audit history has no signatures.
+It signs the existing rows once as an activation baseline. This establishes integrity
+from that baseline forward; it does not prove historical records were unmodified
+before the baseline was created. The command refuses to overwrite a partial or
+already-signed chain. Keep the SQLite backup until PostgreSQL data and application
+login have been verified. Only then set `JARVIS_REQUIRE_POSTGRES=1`, restart JARVIS,
+and verify the PostgreSQL-backed application before enabling production actions.
 
 ## Readiness verification
 
