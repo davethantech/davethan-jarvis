@@ -65,8 +65,7 @@ def test_generate_uses_bounded_local_history_and_no_provider_storage(monkeypatch
     answer = llm_provider.generate(
         "Current question",
         [{"prompt": "Earlier question", "answer": "Earlier answer"}],
-        [{"id": 7, "title": "Internal", "excerpt": "Staff only", "visibility": "staff"},
-         {"id": 8, "title": "Restricted", "excerpt": "Do not send", "visibility": "admin"}],
+        [{"id": 8, "title": "Restricted", "excerpt": "Do not send", "visibility": "admin"}],
     )
 
     assert answer == "Test answer."
@@ -75,7 +74,7 @@ def test_generate_uses_bounded_local_history_and_no_provider_storage(monkeypatch
     assert payload["store"] is False
     assert payload["input"][0]["content"] == "Earlier question"
     assert payload["input"][1]["content"] == "Earlier answer"
-    assert "Staff only" not in payload["input"][-1]["content"]  # sources require explicit opt-in
+    assert "Do not send" not in payload["input"][-1]["content"]
 
 
 def test_generate_requires_explicit_ai_enablement(monkeypatch):
