@@ -106,7 +106,7 @@ def personal_asset(request: Request):
 @app.get('/api/health')
 def health():
     with db() as c: c.execute('SELECT 1').fetchone()
-    readiness = production_readiness.evaluate(sys.modules[__name__], deep=True)
+    readiness = production_readiness.evaluate(sys.modules[__name__], deep=True, verify_integrations=True)
     return {'status':'ok','mode':readiness['mode'],'production_actions':readiness['production_actions']}
 
 @app.get('/api/runtime')
