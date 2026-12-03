@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 ACTION = 'record.status.change'
 NOTICE = 'notification.relay'
 RETRY_DELIVERY = 'workflow.delivery.retry'
+N8N_WORKFLOW = 'n8n.workflow.change'
 
 
 class StatusChange(BaseModel):
@@ -74,7 +75,7 @@ def install(m):
             if not approval:
                 raise HTTPException(404, 'Approval not found')
             action = approval['action']
-            if action not in {ACTION, NOTICE, RETRY_DELIVERY}:
+            if action not in {ACTION, NOTICE, RETRY_DELIVERY, N8N_WORKFLOW}:
                 raise HTTPException(409, 'This action has no execution adapter')
             if approval['status'] not in {'approved', 'executed'}:
                 raise HTTPException(409, 'Independent approval required')
@@ -91,7 +92,18 @@ def install(m):
             if not hmac.compare_digest(approval['payload_hash'], m.digest(action + '|' + raw)):
                 raise HTTPException(409, 'Approved payload changed')
             if approval['status'] == 'executed':
+                if action == N8N_WORKFLOW:
+                    saved = db.execute('SELECT result FROM approval_results WHERE approval_id=?',
+                                       (approval_id,)).fetchone()
+                    return {'id': approval_id, 'status': 'executed',
+                            'result': json.loads(saved['result']) if saved else None,
+                            'repeated': True}
                 return {'id': approval_id, 'status': 'executed', 'repeated': True}
+            if action == N8N_WORKFLOW:
+                from n8n_lifecycle import execute_approved
+                result = execute_approved(m, db, approval, user)
+                db.execute("UPDATE approvals SET status='executed' WHERE id=?", (approval_id,))
+                return {'id': approval_id, 'status': 'executed', 'result': result, 'repeated': False}
             if action == RETRY_DELIVERY:
                 try:
                     retry = RetryDelivery.model_validate_json(raw)
