@@ -133,8 +133,12 @@ def evaluate(m=None, *, deep=False, verify_integrations=False):
         })
 
     enabled = all(item["ready"] for item in checks)
-    deployment_requested = os.getenv("JARVIS_DEPLOYMENT_MODE") == "production"
-    mode = "production" if enabled else ("production-pending" if deployment_requested else "production-pending")
+    if os.getenv("JARVIS_TEST_MODE") == "1":
+        mode = "test"
+    elif os.getenv("JARVIS_DEPLOYMENT_MODE") == "development":
+        mode = "development"
+    else:
+        mode = "production" if enabled else "production-pending"
     return {"mode": mode, "ready": enabled, "production_actions": enabled, "checks": checks}
 
 
