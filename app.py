@@ -1,13 +1,19 @@
 """Isolated Davethan Jarvis pilot. No production writes or automatic external actions."""
-import os, sqlite3, secrets, hashlib, hmac, json, time, urllib.request, urllib.error
+import os, secrets, hashlib, hmac, json, time, urllib.request, urllib.error
 from contextlib import contextmanager, asynccontextmanager
 from pathlib import Path
-from fastapi import FastAPI, Depends, HTTPException, Request, Response
+from fastapi import FastAPI, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError, InvalidHashError
 from datetime import datetime, timezone
+import asyncio
+import logging
+import audit_integrity
+import hosted_voice
+from credentials import secret
 
 ROOT=Path(__file__).parent
 DB=os.getenv('JARVIS_DB',str(ROOT/'jarvis.db'))
@@ -15,33 +21,41 @@ ph=PasswordHasher()
 @asynccontextmanager
 async def lifespan(app):
     init()
-    yield
-app=FastAPI(lifespan=lifespan,title='Davethan Jarvis isolated pilot',version='0.3.0',docs_url=None,redoc_url=None,openapi_url=None)
+
+    async def expire_voice_leases():
+        while True:
+            try:
+                await asyncio.to_thread(hosted_voice.sweep, sys.modules[__name__])
+            except Exception:
+                logging.getLogger(__name__).error('Hosted voice lease sweep failed')
+            await asyncio.sleep(5)
+
+    sweep = asyncio.create_task(expire_voice_leases())
+    try:
+        yield
+    finally:
+        sweep.cancel()
+        await asyncio.gather(sweep, return_exceptions=True)
+app=FastAPI(lifespan=lifespan,title='Davethan Jarvis isolated pilot',version='0.4.0-dev',docs_url=None,redoc_url=None,openapi_url=None)
+if hosts := os.getenv('JARVIS_ALLOWED_HOSTS', '').strip():
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=[host.strip() for host in hosts.split(',')])
 ROLES={'admin':{'read','audit','manage','approve','knowledge','chat'},'leadership':{'read','audit','approve','chat'},'employee':{'read','chat'}}
 KINDS={'applications','repositories','incidents','workflows','sales','projects','support','finance','hr','subscriptions'}
 # Restrict confidential modules to administrators in this pilot.
 RESTRICTED={'sales','finance','hr','support'}
+from persistence import connect, migrate
 @contextmanager
 def db():
-    c=sqlite3.connect(DB, timeout=10); c.row_factory=sqlite3.Row
-    c.execute('PRAGMA foreign_keys=ON')
-    try:
-        with c: yield c
-    finally: c.close()
+    with connect(DB) as c:
+        yield c
 def now(): return datetime.now(timezone.utc).isoformat()
 def digest(v): return hashlib.sha256(v.encode()).hexdigest()
 def audit(c,actor,event,details=None):
-    c.execute('INSERT INTO audit(actor,event,details,created) VALUES(?,?,?,?)',(actor,event,json.dumps(details or {},sort_keys=True),now()))
+    audit_integrity.append(c, actor, event, json.dumps(details or {}, sort_keys=True), now())
 def init():
     with db() as c:
-        c.executescript('''CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE NOT NULL,password TEXT NOT NULL,role TEXT NOT NULL,active INTEGER DEFAULT 1);
-CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user_id INTEGER REFERENCES users(id),csrf TEXT NOT NULL,expires INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS records(id INTEGER PRIMARY KEY,kind TEXT NOT NULL,name TEXT NOT NULL,status TEXT NOT NULL,notes TEXT NOT NULL,created TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,actor INTEGER,event TEXT,details TEXT,created TEXT);
-CREATE TABLE IF NOT EXISTS documents(id INTEGER PRIMARY KEY,title TEXT,body TEXT,visibility TEXT,created TEXT);
-CREATE TABLE IF NOT EXISTS approvals(id INTEGER PRIMARY KEY,actor INTEGER,action TEXT,payload TEXT,payload_hash TEXT,status TEXT,reviewer INTEGER,created TEXT);
-CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,user_id INTEGER,prompt TEXT,answer TEXT,created TEXT);
-CREATE TABLE IF NOT EXISTS attempts(key TEXT PRIMARY KEY,count INTEGER,until INTEGER);''')
+        migrate(c)
+
 def bootstrap(email,password,role='admin'):
     if role not in ROLES or len(password)<14: raise ValueError('Known role and password >=14 characters required')
     init()
@@ -51,6 +65,7 @@ def bootstrap(email,password,role='admin'):
 async def security(request,call_next):
     response=await call_next(request)
     response.headers.update({'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Cache-Control':'no-store','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
+    response.headers['Permissions-Policy'] = 'microphone=(self), display-capture=(self), camera=(), geolocation=()'
     return response
 class Login(BaseModel):
     email:str=Field(max_length=254); password:str=Field(max_length=128)
@@ -59,7 +74,10 @@ def current(request:Request):
     with db() as c:
         u=c.execute('SELECT u.id,u.email,u.role,s.csrf FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.active=1',(digest(token),int(time.time()))).fetchone()
     if not u: raise HTTPException(401,'Sign in required')
-    if request.method not in ('GET','HEAD','OPTIONS') and not hmac.compare_digest(request.headers.get('X-CSRF-Token',''),u['csrf']): raise HTTPException(403,'CSRF validation failed')
+    if request.method not in ('GET', 'HEAD', 'OPTIONS'):
+        csrf = request.headers.get('X-CSRF-Token', '')
+        if not csrf.isascii() or not hmac.compare_digest(csrf, u['csrf']):
+            raise HTTPException(403, 'CSRF validation failed')
     return dict(u)
 def perm(p):
     def check(u=Depends(current)):
@@ -72,6 +90,18 @@ def index(): return FileResponse(ROOT/'static/index.html')
 def js(): return FileResponse(ROOT/'static/app.js',media_type='application/javascript')
 @app.get('/style.css')
 def css(): return FileResponse(ROOT/'static/style.css',media_type='text/css')
+@app.get('/personal.js')
+@app.get('/personal.css')
+@app.get('/manifest.webmanifest')
+@app.get('/jarvis-sw.js')
+@app.get('/offline.html')
+@app.get('/jarvis-192.png')
+@app.get('/jarvis-512.png')
+def personal_asset(request: Request):
+    name = request.url.path[1:]
+    content_types = {'.js': 'application/javascript', '.css': 'text/css',
+                     '.webmanifest': 'application/manifest+json', '.html': 'text/html', '.png': 'image/png'}
+    return FileResponse(ROOT / 'static' / name, media_type=content_types[Path(name).suffix])
 @app.get('/api/health')
 def health():
     with db() as c: c.execute('SELECT 1').fetchone()
@@ -80,9 +110,16 @@ def health():
 def login(body:Login,request:Request,response:Response):
     email=body.email.strip().lower(); key=digest(email+'|'+(request.client.host if request.client else 'unknown')); t=int(time.time())
     with db() as c:
-        a=c.execute('SELECT * FROM attempts WHERE key=?',(key,)).fetchone()
-        if a and a['until']>t and a['count']>=5: raise HTTPException(429,'Retry later')
-        c.execute('INSERT INTO attempts VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN until>? THEN count+1 ELSE 1 END,until=CASE WHEN until>? THEN until ELSE ? END',(key,1,t+300,t,t,t+300))
+        attempt = c.execute(
+            """INSERT INTO attempts(key, count, until) VALUES(?, 1, ?)
+            ON CONFLICT(key) DO UPDATE SET
+                count=CASE WHEN attempts.until>? THEN attempts.count+1 ELSE 1 END,
+                until=CASE WHEN attempts.until>? THEN attempts.until ELSE excluded.until END
+            WHERE attempts.until<=? OR attempts.count<5""",
+            (key, t + 300, t, t, t),
+        )
+        if attempt.rowcount != 1:
+            raise HTTPException(429, 'Retry later')
         u=c.execute('SELECT * FROM users WHERE email=? AND active=1',(email,)).fetchone()
         try: valid=bool(u and ph.verify(u['password'],body.password))
         except (VerificationError,InvalidHashError): valid=False
@@ -103,7 +140,7 @@ def logout(request:Request,response:Response,u=Depends(current)):
 def dashboard(u=Depends(perm('read'))):
     with db() as c:
         counts={r['kind']:r['n'] for r in c.execute('SELECT kind,count(*) n FROM records GROUP BY kind') if r['kind'] not in RESTRICTED or u['role']=='admin'}
-        pending=c.execute("SELECT count(*) FROM approvals WHERE status='pending'").fetchone()[0] if 'approve' in ROLES[u['role']] else None
+        pending=c.execute("SELECT count(*) FROM approvals WHERE status='pending' AND (actor IS NOT NULL OR ?=1)",(int(u['role']=='admin'),)).fetchone()[0] if 'approve' in ROLES[u['role']] else None
     return {'counts':counts,'pending_approvals':pending,'integrations':{'Google Workspace':'not configured','Hostinger Mail':'not connected','GitHub':'not connected','n8n':'not installed','production monitoring':'not connected'},'production_actions':False}
 class Record(BaseModel):
     kind:str; name:str=Field(min_length=1,max_length=200); status:str=Field(max_length=100); notes:str=Field(default='',max_length=4000)
@@ -142,7 +179,7 @@ def chat(b:Chat,u=Depends(perm('chat'))):
     mode='local keyword retrieval; no LLM call'
     # Explicit opt-in: only user prompt is sent; stored company documents stay local.
     if os.getenv('JARVIS_AI_ENABLED')=='1':
-        key=os.getenv('OPENAI_API_KEY',''); model=os.getenv('OPENAI_MODEL','')
+        key=secret('OPENAI_API_KEY'); model=os.getenv('OPENAI_MODEL','')
         if not key or not model: raise HTTPException(503,'AI provider is not configured')
         import httpx
         try:
@@ -163,7 +200,10 @@ def request_action(b:Action,u=Depends(perm('read'))):
     return {'id':i,'status':'pending','execution_enabled':False}
 @app.get('/api/approvals')
 def approvals(u=Depends(current)):
-    with db() as c: return [dict(r) for r in c.execute('SELECT * FROM approvals WHERE actor=? OR ?=1 ORDER BY id DESC LIMIT 200',(u['id'],int('approve' in ROLES[u['role']])))]
+    with db() as c:
+        return [dict(r) for r in c.execute('''SELECT * FROM approvals
+            WHERE actor=? OR (?=1 AND (actor IS NOT NULL OR ?=1)) ORDER BY id DESC LIMIT 200''',
+            (u['id'], int('approve' in ROLES[u['role']]), int(u['role']=='admin')))]
 class Decision(BaseModel):
     decision:str; payload_hash:str
 @app.post('/api/approvals/{id}/decision')
@@ -172,8 +212,15 @@ def decide(id:int,b:Decision,u=Depends(perm('approve'))):
     with db() as c:
         r=c.execute('SELECT * FROM approvals WHERE id=?',(id,)).fetchone()
         if not r: raise HTTPException(404,'Not found')
+        if r['actor'] is None and u['role'] != 'admin':
+            raise HTTPException(404, 'Not found')
         if r['actor']==u['id']: raise HTTPException(403,'Independent reviewer required')
-        if not hmac.compare_digest(r['payload_hash'],b.payload_hash) or not hmac.compare_digest(r['payload_hash'],digest(r['action']+'|'+r['payload'])): raise HTTPException(409,'Action changed')
+        if (
+            not b.payload_hash.isascii()
+            or not hmac.compare_digest(r['payload_hash'], b.payload_hash)
+            or not hmac.compare_digest(r['payload_hash'], digest(r['action'] + '|' + r['payload']))
+        ):
+            raise HTTPException(409, 'Action changed')
         n=c.execute("UPDATE approvals SET status=?,reviewer=? WHERE id=? AND status='pending'",(b.decision,u['id'],id)).rowcount
         if n!=1: raise HTTPException(409,'Already decided')
         audit(c,u['id'],'approval.'+b.decision,{'id':id})
@@ -200,13 +247,45 @@ def monitor_public(u=Depends(perm('manage'))):
         except httpx.HTTPError: results.append({'url':url,'state':'request_failed'})
     return {'checked_at':now(),'results':results,'note':'Public HTTP observation only; not internal application health'}
 @app.get('/api/audit')
-def audit_list(u=Depends(perm('audit'))):
-    with db() as c: return [dict(r) for r in c.execute('SELECT * FROM audit ORDER BY id DESC LIMIT 200')]
+def audit_list(event: str | None = Query(default=None, max_length=100),
+               actor: int | None = Query(default=None, ge=1),
+               before: int | None = Query(default=None, ge=1),
+               u=Depends(perm('audit'))):
+    with db() as c:
+        return [dict(r) for r in c.execute('''SELECT * FROM audit
+            WHERE (CAST(? AS TEXT) IS NULL OR event=?) AND (CAST(? AS INTEGER) IS NULL OR actor=?)
+                AND (CAST(? AS INTEGER) IS NULL OR id<?) ORDER BY id DESC LIMIT 200''',
+            (event, event, actor, actor, before, before))]
+
+@app.get('/api/audit/integrity')
+def audit_check(u=Depends(perm('manage'))):
+    with db() as c:
+        return audit_integrity.verify(c)
+voice_services = {}
 import enterprise
 import sys
 enterprise.install(sys.modules[__name__])
 import integrations
 integrations.install(sys.modules[__name__])
+import intelligence
+intelligence.install(sys.modules[__name__])
+import access_admin
+access_admin.install(sys.modules[__name__])
+import github_activity
+github_activity.install(sys.modules[__name__])
+import knowledge_import
+knowledge_import.install(sys.modules[__name__])
+import approved_actions
+approved_actions.install(sys.modules[__name__])
+import agent_queue
+agent_queue.install(sys.modules[__name__])
+import workflow_delivery
+workflow_delivery.install(sys.modules[__name__])
+import personal_assistant
+personal_assistant.install(sys.modules[__name__])
+hosted_voice.install(sys.modules[__name__])
+import voice_enterprise
+voice_enterprise.install(sys.modules[__name__])
 if __name__=='__main__':
     import argparse,getpass
     p=argparse.ArgumentParser();p.add_argument('email');p.add_argument('--role',default='admin');a=p.parse_args();bootstrap(a.email,getpass.getpass('New password (14+ characters): '),a.role)

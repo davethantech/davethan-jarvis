@@ -21,5 +21,233 @@ jobs:
           node-version: '22'
       - run: python -m pip install -r requirements.txt
       - run: python -m pytest -q
+      - run: PYTHONPATH=. python tests/worker-crash.py
       - run: node --check static/app.js
+      - run: node --check static/personal.js
+      - run: node --check static/jarvis-sw.js
       - run: python -m json.tool workflows/manual-health-check.json > /dev/null
+
+  windows-companion:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pytest -q tests/test_personal_assistant.py
+      - run: python -m windows_companion --help
+      - shell: powershell
+        run: |
+          $token = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path deploy/windows-companion-tray.ps1).Path, [ref]$token, [ref]$errors)
+          if ($errors.Count) { throw ($errors | Out-String) }
+          $python = (Get-Command python.exe).Source
+          & deploy/install-windows-companion.ps1 -Origin https://staging.example.test -ApprovedHost staging.example.test -Python $python -ValidateOnly
+          $rejected = $false
+          try {
+            & deploy/install-windows-companion.ps1 -Origin https://wrong.example.test -ApprovedHost staging.example.test -Python $python -ValidateOnly
+          } catch { $rejected = $true }
+          if (!$rejected) { throw 'Unexpected origin accepted' }
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt playwright==1.65.2
+      - run: python -m playwright install --with-deps chromium
+      - run: python tests/browser-acceptance.py
+
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: jarvis_test
+          POSTGRES_PASSWORD: disposable_ci_only
+          POSTGRES_DB: jarvis_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U jarvis_test -d jarvis_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      JARVIS_TEST_POSTGRES_URL: postgresql://jarvis_test:disposable_ci_only@127.0.0.1:5432/jarvis_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: python -c "import os, psycopg; c=psycopg.connect(os.environ['JARVIS_TEST_POSTGRES_URL'],autocommit=True); c.execute('CREATE EXTENSION IF NOT EXISTS vector'); c.close()"
+      - run: python -m pytest -q tests/test_postgres.py
+      - name: Validate staging database boundaries and restore
+        env:
+          JARVIS_STAGING_CONFIRM: isolated
+          PGHOST: 127.0.0.1
+          PGUSER: jarvis_test
+          PGPASSWORD: disposable_ci_only
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          bash -n deploy/staging-release.sh
+          bash -n deploy/staging-db.sh
+          for db in alpha beta restore_alpha; do
+            createdb --maintenance-db=jarvis_test "jarvis_staging_$db"
+          done
+          for db in alpha beta; do
+            psql -X -v ON_ERROR_STOP=1 -d "jarvis_staging_$db" -c 'CREATE EXTENSION vector'
+          done
+          export JARVIS_ALPHA_FIXTURE_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          export JARVIS_BETA_FIXTURE_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          export JARVIS_AUDIT_HMAC_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          psql -X -v ON_ERROR_STOP=1 -d jarvis_test \
+            -v alpha="$JARVIS_ALPHA_FIXTURE_SECRET" -v beta="$JARVIS_BETA_FIXTURE_SECRET" <<'SQL'
+          CREATE ROLE jarvis_alpha LOGIN PASSWORD :'alpha';
+          CREATE ROLE jarvis_beta LOGIN PASSWORD :'beta';
+          ALTER DATABASE jarvis_staging_alpha OWNER TO jarvis_alpha;
+          ALTER DATABASE jarvis_staging_beta OWNER TO jarvis_beta;
+          REVOKE CONNECT ON DATABASE jarvis_staging_alpha FROM PUBLIC;
+          REVOKE CONNECT ON DATABASE jarvis_staging_beta FROM PUBLIC;
+          SQL
+          python tests/staging-isolation.py
+          docker cp deploy/staging-db.sh "$PG_CONTAINER:/tmp/staging-db.sh"
+          docker exec -i -e PGHOST -e PGUSER -e PGPASSWORD -e JARVIS_STAGING_CONFIRM "$PG_CONTAINER" bash -se <<'SH'
+          export PGSERVICEFILE=/tmp/jarvis-postgres-services
+          printf '[alpha]\ndbname=jarvis_staging_alpha\n[restore]\ndbname=jarvis_staging_restore_alpha\n' > "$PGSERVICEFILE"
+          PGSERVICE=alpha bash /tmp/staging-db.sh backup /tmp/alpha.dump
+          started=$(date +%s%N)
+          PGSERVICE=restore bash /tmp/staging-db.sh restore /tmp/alpha.dump
+          echo "Disposable PostgreSQL restore: $(( ($(date +%s%N) - started) / 1000000 )) ms."
+          SH
+          test "$(psql -X -At -d jarvis_staging_restore_alpha -c "SELECT title FROM documents")" = 'Alpha Orchid'
+          test "$(psql -X -At -d jarvis_staging_restore_alpha -c "SELECT '[1,2]'::vector")" = '[1,2]'
+          JARVIS_DATABASE_URL='dbname=jarvis_staging_restore_alpha' python - <<'PY'
+          import app
+          import audit_integrity
+
+          with app.db() as db:
+              assert audit_integrity.verify(db)['status'] == 'verified'
+          print('Restored signed audit history verified.')
+          PY
+      - name: Verify native install, HTTPS, and release rollback
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: jarvis_test
+          PGPASSWORD: disposable_ci_only
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nginx python3-venv bubblewrap poppler-utils tesseract-ocr tesseract-ocr-eng
+          createdb --maintenance-db=jarvis_test jarvis_staging_native
+          psql -X -v ON_ERROR_STOP=1 -d jarvis_staging_native -c 'CREATE EXTENSION vector'
+          bash tests/native-staging.sh
+          PYTHONPATH=. python tests/ocr-staging.py
+          sudo env PYTHONPATH=/opt/jarvis-staging/current JARVIS_REQUIRE_PARSER_SANDBOX=1 \
+            /opt/jarvis-staging/current/.venv/bin/python tests/ocr-staging.py
+          python tests/native-http-soak.py
+
+  dependency-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install pip-audit==2.10.1
+      - run: pip-audit -r requirements.txt
+
+  n8n-health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Import and execute local workflows
+        env:
+          JARVIS_DB: ${{ runner.temp }}/jarvis-health.db
+        run: |
+          export JARVIS_REPORT_WORKER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          export JARVIS_OBSERVATION_WORKER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          export JARVIS_EVENT_SENDER_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          python - <<'PY' > "$RUNNER_TEMP/n8n-fixtures.json"
+          import json
+          import os
+
+          fixtures = [
+              ("jarvisReportWorker", "Jarvis report worker", "JARVIS_REPORT_WORKER_TOKEN"),
+              ("jarvisObservationWorker", "Jarvis observation worker", "JARVIS_OBSERVATION_WORKER_TOKEN"),
+              ("jarvisEventSender", "Jarvis event sender", "JARVIS_EVENT_SENDER_TOKEN"),
+          ]
+          print(json.dumps([
+              {"id": key, "name": name, "type": "httpHeaderAuth",
+               "data": {"name": "Authorization", "value": "Bearer " + os.environ[env]}}
+              for key, name, env in fixtures
+          ]))
+          PY
+          chmod 644 "$RUNNER_TEMP/n8n-fixtures.json"
+          mkdir "$RUNNER_TEMP/n8n-scheduled-workflows"
+          PYTHONPATH=. python tests/provider-events.py > "$RUNNER_TEMP/jarvis-provider-events.json"
+          cp workflows/*.json "$RUNNER_TEMP/n8n-scheduled-workflows/"
+          # Speed up only the fixture copies to observe actual scheduled executions.
+          sed -i -E 's/"expression": "[^"]*"/"expression": "*\/5 * * * * *"/' \
+            "$RUNNER_TEMP/n8n-scheduled-workflows"/wf{01,15}-report.json
+          python -m uvicorn app:app --host 127.0.0.1 --port 8000 &
+          jarvis_pid=$!
+          trap 'kill "$jarvis_pid"; rm -f "$RUNNER_TEMP/n8n-fixtures.json"' EXIT
+          curl --fail --silent --show-error --retry 10 --retry-connrefused \
+            http://127.0.0.1:8000/api/health
+          docker run --rm --network host --entrypoint /bin/sh \
+            -e N8N_DIAGNOSTICS_ENABLED=false -e N8N_VERSION_NOTIFICATIONS_ENABLED=false \
+            -e N8N_LISTEN_ADDRESS=127.0.0.1 -e JARVIS_EVENT_SENDER_TOKEN \
+            -v "$RUNNER_TEMP/n8n-scheduled-workflows:/tmp/jarvis-workflows:ro" \
+            -v "$PWD/tests/n8n-observations.mjs:/tmp/n8n-observations.mjs:ro" \
+            -v "$RUNNER_TEMP/jarvis-provider-events.json:/tmp/jarvis-provider-events.json:ro" \
+            -v "$RUNNER_TEMP/n8n-fixtures.json:/tmp/n8n-fixtures.json:ro" \
+            docker.n8n.io/n8nio/n8n:2.49.7 -ec '
+              n8n import:credentials --input=/tmp/n8n-fixtures.json
+              n8n import:workflow --separate --input=/tmp/jarvis-workflows
+              n8n execute --id=jarvisHealthSmoke
+              n8n publish:workflow --id=jarvisWF01Report
+              n8n publish:workflow --id=jarvisWF15Report
+              for workflow in WF02 WF03 WF04 WF05 WF06 WF07 WF08 WF09 WF10 WF11 WF12 WF13 WF14 WF16 WF17 WF18 WF19 WF20; do
+                n8n publish:workflow --id="jarvis${workflow}Event"
+              done
+              n8n start &
+              node /tmp/n8n-observations.mjs
+              sleep 8
+            '
+          python - <<'PY'
+          import os
+          import sqlite3
+
+          with sqlite3.connect(os.environ['JARVIS_DB']) as db:
+              rows = db.execute('SELECT workflow, count(*) FROM scheduled_reports GROUP BY workflow').fetchall()
+          assert sorted(rows) == [('WF01', 1), ('WF15', 1)], rows
+          print('Both n8n reports ran on a timer and produced exactly one run for their period.')
+          PY

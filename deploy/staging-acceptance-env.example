@@ -1,0 +1,8 @@
+# Load only after replacing the two explicitly approved staging origins.
+JARVIS_STAGING_CONFIRM=isolated
+JARVIS_ACCEPTANCE_HOST=jarvis-staging.davethan.tech
+JARVIS_ACCEPTANCE_URL=https://jarvis-staging.davethan.tech
+JARVIS_ACCEPTANCE_N8N_HOST=n8n-staging.davethan.tech
+JARVIS_ACCEPTANCE_N8N_URL=https://n8n-staging.davethan.tech
+JARVIS_ACCEPTANCE_AGENT_PROFILE=
+# Supply JARVIS_ACCEPTANCE_EMAIL, JARVIS_ACCEPTANCE_PASSWORD and JARVIS_COLLECTOR_N8N_TOKEN through managed credentials.

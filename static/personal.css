@@ -1,0 +1,44 @@
+.personal-assistant{display:grid;gap:18px;--accent:#65e0ef;color:#e6f7ff}
+.assistant-hero{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:clamp(18px,5vw,52px);min-height:190px;padding:clamp(18px,4vw,42px);border:1px solid #294760;border-radius:20px;background:radial-gradient(ellipse at 16% 45%,#153751 0%,#101c32 48%,#0e1929 78%)}
+.assistant-hero h2{font-size:clamp(27px,4vw,52px);line-height:1.08;letter-spacing:-.035em;margin:0;font-weight:630}
+.assistant-hero [role=status]{color:#acdfe7;margin:10px 0 0}
+.assistant-orb{isolation:isolate;position:relative;width:clamp(90px,15vw,150px);aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 39% 35%,#faffff 1%,#85edf8 12%,#27afdf 36%,#11558f 62%,#06132e 80%);box-shadow:0 0 34px #62ebff44,inset 0 0 14px #a7f4ff85;animation:breathe 4s ease-in-out infinite}
+.assistant-orb i{position:absolute;inset:-8%;border:1px solid #7deeff88;border-radius:50%;transform:rotate(45deg) scaleY(.62)}
+.assistant-orb i:nth-child(2){transform:rotate(-55deg) scaleY(.66);border-color:#c6b8ff88}
+.assistant-orb i:nth-child(3){inset:-17%;border-style:dotted;border-color:#7deeff55;animation:orbit 18s linear infinite}
+.personal-assistant[data-state=voice] .assistant-orb,.personal-assistant[data-state=speaking] .assistant-orb{animation:breathe .75s ease-in-out infinite;background:radial-gradient(circle at 38% 34%,#fff 1%,#d4c2ff 14%,#8b77ff 40%,#33368e 66%,#070e27 82%);box-shadow:0 0 43px #a69aff88}
+.personal-assistant[data-state=listening] .assistant-orb{box-shadow:0 0 42px #62ebffaa}
+.personal-assistant[data-state=thinking] .assistant-orb i:nth-child(3){animation-duration:2s}
+.personal-assistant[data-mode=executive] .assistant-hero{border-color:#8b724c;background:radial-gradient(ellipse at 15% 48%,#3c2d43,#141d31 65%)}
+.personal-assistant[data-mode=conversational] .assistant-hero{border-color:#615486}
+.assistant-controls{display:flex;flex-wrap:wrap;align-items:end;gap:8px}
+.assistant-controls>label{min-width:min(100%,240px)}
+.assistant-controls button{min-height:44px}
+.assistant-transcript:empty{display:none}
+.assistant-transcript{max-height:48vh;overflow:auto;padding:0 12px;border-left:2px solid #305871}
+.assistant-transcript pre{margin:8px 0}
+.personal-assistant textarea{min-height:80px}
+.personal-assistant details{border:1px solid #294760;border-radius:10px;padding:13px}
+.personal-assistant details>summary{cursor:pointer;font-weight:600}
+.personal-assistant details form{margin-top:12px}
+.personal-assistant details label:has(input[type=checkbox]){grid-auto-flow:column;justify-content:start;align-items:center}
+.personal-assistant video{width:100%;max-height:420px;object-fit:contain;background:#050914}
+@keyframes breathe{50%{transform:scale(1.065);filter:brightness(1.22)}}
+@keyframes orbit{to{transform:rotate(360deg)}}
+@media (max-width:520px){.assistant-hero{padding:22px 16px;gap:20px}.assistant-hero h2{font-size:29px}.assistant-controls>label{width:100%}}
+@media (prefers-reduced-motion:reduce){.assistant-orb,.assistant-orb i,.personal-assistant[data-state] .assistant-orb{animation:none!important}}
+.assistant-setup {
+    border: 1px solid #38566f;
+    border-radius: .75rem;
+    padding: .75rem 1rem;
+}
+.assistant-setup summary {
+    cursor: pointer;
+    font-weight: 650;
+}
+.assistant-setup button {
+    margin: .25rem .5rem .25rem 0;
+}
+.personal-assistant[data-state="speaking"] .assistant-orb {
+    filter: drop-shadow(0 0 1.1rem #56dff0);
+}

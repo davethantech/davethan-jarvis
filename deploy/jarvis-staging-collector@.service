@@ -1,0 +1,21 @@
+[Unit]
+Description=DAVETHAN JARVIS staging source %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=jarvis-staging
+Group=jarvis-staging
+WorkingDirectory=/opt/jarvis-staging/current
+EnvironmentFile=/etc/jarvis-staging/app.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+LoadCredential=source-config:/etc/jarvis-staging/sources/%i.json
+ExecStart=/opt/jarvis-staging/current/.venv/bin/python -m workflow_collectors %d/source-config --provider-file
+TimeoutStartSec=90
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077

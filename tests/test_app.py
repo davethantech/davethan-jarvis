@@ -1,5 +1,6 @@
 import sys
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import app as m
 from fastapi.testclient import TestClient
@@ -35,6 +36,29 @@ def test_invalid_login_throttle(clients):
     for _ in range(5): assert c.post('/api/login',json={'email':'unknown@test.invalid','password':'bad'}).status_code==401
     assert c.post('/api/login',json={'email':'unknown@test.invalid','password':'bad'}).status_code==429
 def test_unknown_action(clients): assert clients[0].post('/api/approvals',json={'action':'delete.server','payload':{}}).status_code==400
+
+def test_non_ascii_security_tokens_are_rejected(clients):
+    admin, employee = clients
+    response = admin.post('/api/logout', headers={'X-CSRF-Token': b'\xe9'})
+    assert response.status_code == 403
+    approval = employee.post('/api/approvals', json={'action': 'record.change', 'payload': {}})
+    approval_id = approval.json()['id']
+    response = admin.post(f'/api/approvals/{approval_id}/decision', json={
+        'decision': 'approved', 'payload_hash': 'é',
+    })
+    assert response.status_code == 409
+
+def test_concurrent_login_throttle(clients):
+    def fail_login(_):
+        with TestClient(m.app) as client:
+            return client.post('/api/login', json={
+                'email': 'unknown@test.invalid', 'password': 'bad',
+            }).status_code
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        statuses = list(pool.map(fail_login, range(8)))
+    assert sorted(statuses) == [401] * 5 + [429] * 3
+
 def test_public_network_disabled(clients,monkeypatch):
     monkeypatch.delenv('JARVIS_PUBLIC_READ_ENABLED',raising=False)
     a,e=clients

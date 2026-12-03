@@ -1,0 +1,18 @@
+# Configurable example. Replace the server name with the dedicated staging hostname.
+server {
+    listen 443 ssl;
+    server_name jarvis-staging.davethan.tech;
+    ssl_certificate /etc/jarvis-staging/tls/fullchain.pem;
+    ssl_certificate_key /etc/jarvis-staging/tls/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    client_max_body_size 2m;
+    location / {
+        proxy_pass http://127.0.0.1:8421;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_read_timeout 150s;
+        # The app disables buffering on conversation stream responses.
+    }
+}

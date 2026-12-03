@@ -1,0 +1,9 @@
+[Unit]
+Description=Retain DAVETHAN JARVIS staging audit history off host
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target

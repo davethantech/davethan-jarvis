@@ -20,7 +20,18 @@ Choose unique passwords of at least 14 characters when prompted. Browse to http:
 
 ## Tests
 
+See the [requirements and test matrix](docs/REQUIREMENTS.md) and the [isolated provider test guide](docs/PROVIDER_TESTING.md) for verification coverage and remaining acceptance work.
+For isolated Linux installation and recovery, see the [staging guide](docs/STAGING.md) and [staging security assessment](docs/STAGING_SECURITY.md).
+
 `pytest -q` uses temporary SQLite databases and does not call external services. `node --check static/app.js` validates JS syntax. Tests executed in the creation environment, not a fresh installation of the pinned requirements. Dependency versions need a separate security and compatibility audit.
+
+## Persistence and conversations
+
+See [Persistence](docs/PERSISTENCE.md) for PostgreSQL setup and [Vector retrieval](docs/VECTOR.md) for pgvector indexing and opt-in embedding configuration. CI provisions a disposable PostgreSQL 16 instance with pgvector. Its route test uses fixture embeddings and exercises sign-in, document indexing, retrieval, and conversation history.
+
+Open **Conversations** in the dashboard to create, reopen, or delete a private thread. Each new turn uses the current prompt and up to three prior prompts for local document retrieval. The **Assistant** page retains its single-turn chat and browser voice controls.
+
+Administrators can use **Agent Profiles** to run departmental summaries and explicitly select a tool. Record summaries are scoped to the selected department, knowledge lookup uses staff documents, and review requests enter the approval queue for a human decision.
 
 ## Optional hosted AI
 
@@ -28,7 +39,7 @@ Disabled by default. Set `JARVIS_AI_ENABLED=1`, `OPENAI_API_KEY`, and `OPENAI_MO
 
 ## n8n example
 
-`workflows/manual-health-check.json` is an inactive example for a same-host native n8n instance. It has not been imported or run against n8n. No workflow runs automatically.
+`workflows/` contains the health check and two scheduled business report exports. See [n8n business workflows](docs/WORKFLOWS.md) for isolated configuration, execution history and current coverage. The exports are inactive on import.
 
 ## Deployment and safety
 

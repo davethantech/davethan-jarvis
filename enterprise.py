@@ -27,22 +27,38 @@ class Update(BaseModel):
     notes:str=Field(default='',max_length=4000)
 class Agent(BaseModel):
     name:str=Field(min_length=1,max_length=100)
-    department:str=Field(pattern='^(operations|sales|support|projects|finance|hr|executive)$')
+    department:str=Field(pattern='^(operations|sales|support|projects|finance|hr|executive|devops|knowledge)$')
 class VoiceText(BaseModel):
     text:str=Field(min_length=1,max_length=4000)
 
 def install(m):
     app=m.app
+    import business_reports
+    import operational_workflows
+    business_reports.install(m)
+    operational_workflows.install(m)
     def tables(c):
-        c.execute('CREATE TABLE IF NOT EXISTS workflow_runs(id INTEGER PRIMARY KEY, workflow TEXT, actor INTEGER, result TEXT, created TEXT)')
-        c.execute('CREATE TABLE IF NOT EXISTS agent_profiles(id INTEGER PRIMARY KEY, name TEXT, department TEXT, created TEXT)')
+        # Created by versioned migrations at startup.
+        pass
     @app.patch('/api/records/{kind}/{id}')
     def update(kind:str,id:int,b:Update,u=Depends(m.perm('manage'))):
         if kind not in m.KINDS: raise HTTPException(404,'Unknown module')
         with m.db() as c:
-            n=c.execute('UPDATE records SET name=?,status=?,notes=? WHERE kind=? AND id=?',(b.name,b.status,b.notes,kind,id)).rowcount
-            if not n: raise HTTPException(404,'Record not found')
-            m.audit(c,u['id'],'record.updated',{'kind':kind,'id':id})
+            query = 'SELECT name,status,notes FROM records WHERE kind=? AND id=?'
+            if getattr(c, 'dialect', '') == 'postgresql':
+                query += ' FOR UPDATE'
+            else:
+                c.execute('BEGIN IMMEDIATE')
+            before = c.execute(query, (kind, id)).fetchone()
+            if not before:
+                raise HTTPException(404, 'Record not found')
+            c.execute('UPDATE records SET name=?,status=?,notes=? WHERE kind=? AND id=?',
+                      (b.name, b.status, b.notes, kind, id))
+            m.audit(c, u['id'], 'record.updated', {
+                'kind': kind, 'id': id,
+                'changed_fields': [field for field in ('name', 'status', 'notes')
+                                   if before[field] != getattr(b, field)],
+            })
         return {'id':id,'updated':True}
     @app.get('/api/knowledge/ranked')
     def ranked(q:str='',u=Depends(m.perm('read'))):
@@ -78,3 +94,5 @@ def install(m):
     @app.get('/api/briefing')
     def briefing(u=Depends(m.perm('read'))):
         d=m.dashboard(u);return {'as_of':m.now(),'source':'local records only','counts':d['counts'],'pending_approvals':d['pending_approvals'],'live_data':False}
+
+    m.voice_services.update(briefing=briefing, agents=agents)

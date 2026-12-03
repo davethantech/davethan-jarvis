@@ -1,0 +1,134 @@
+"""Explicitly allowlisted local changes after independent human approval."""
+import hmac
+import json
+from typing import Literal
+
+from fastapi import Depends, HTTPException
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+ACTION = 'record.status.change'
+NOTICE = 'notification.relay'
+RETRY_DELIVERY = 'workflow.delivery.retry'
+
+
+class StatusChange(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    kind: Literal['applications', 'projects', 'incidents']
+    record_id: int = Field(gt=0)
+    expected_status: str = Field(max_length=100)
+    new_status: str = Field(min_length=1, max_length=100)
+
+
+class Notice(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    category: Literal['operations_review', 'security_review', 'staging_acceptance']
+
+
+class RetryDelivery(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    run_id: int = Field(gt=0)
+
+
+def lock_suffix(db):
+    if getattr(db, 'dialect', '') == 'postgresql':
+        return ' FOR UPDATE'
+    db.execute('BEGIN IMMEDIATE')
+    return ''
+
+
+def install(m):
+    from notification_relay import deliver
+
+    @m.app.post('/api/approval-actions/record-status')
+    def request_status_change(change: StatusChange, user=Depends(m.perm('manage'))):
+        return request(change, ACTION, user)
+
+    @m.app.post('/api/approval-actions/notification')
+    def request_notice(notice: Notice, user=Depends(m.perm('manage'))):
+        return request(notice, NOTICE, user)
+
+    @m.app.post('/api/approval-actions/retry-delivery')
+    def request_retry(delivery: RetryDelivery, user=Depends(m.perm('manage'))):
+        with m.db() as db:
+            found = db.execute("SELECT run_id FROM workflow_deliveries WHERE run_id=? AND state='failed'",
+                               (delivery.run_id,)).fetchone()
+        if not found:
+            raise HTTPException(409, 'Only failed deliveries may be retried')
+        return request(delivery, RETRY_DELIVERY, user)
+
+    def request(payload, action, user):
+        raw = json.dumps(payload.model_dump(), sort_keys=True, separators=(',', ':'))
+        with m.db() as db:
+            row = db.execute('''INSERT INTO approvals(actor,action,payload,payload_hash,status,created)
+                VALUES(?,?,?,?,'pending',?)''',
+                (user['id'], action, raw, m.digest(action + '|' + raw), m.now()))
+            m.audit(db, user['id'], 'approval.requested', {'id': row.lastrowid, 'action': action})
+        return {'id': row.lastrowid, 'status': 'pending'}
+
+    @m.app.post('/api/approvals/{approval_id}/execute')
+    def execute(approval_id: int, user=Depends(m.perm('manage'))):
+        with m.db() as db:
+            lock = lock_suffix(db)
+            approval = db.execute('SELECT * FROM approvals WHERE id=?' + lock, (approval_id,)).fetchone()
+            if not approval:
+                raise HTTPException(404, 'Approval not found')
+            action = approval['action']
+            if action not in {ACTION, NOTICE, RETRY_DELIVERY}:
+                raise HTTPException(409, 'This action has no execution adapter')
+            if approval['status'] not in {'approved', 'executed'}:
+                raise HTTPException(409, 'Independent approval required')
+            if approval['actor'] == approval['reviewer'] or approval['reviewer'] is None:
+                raise HTTPException(403, 'Independent approval required')
+            people = {row['id']: row['role'] for row in db.execute('''SELECT id,role FROM users
+                WHERE active=1 AND id IN (?,?,?) ORDER BY id''' + lock,
+                (user['id'], approval['actor'], approval['reviewer']))}
+            if ('manage' not in m.ROLES.get(people.get(user['id']), set())
+                or 'manage' not in m.ROLES.get(people.get(approval['actor']), set())
+                or 'approve' not in m.ROLES.get(people.get(approval['reviewer']), set())):
+                raise HTTPException(403, 'Approval participants no longer have permission')
+            raw = approval['payload']
+            if not hmac.compare_digest(approval['payload_hash'], m.digest(action + '|' + raw)):
+                raise HTTPException(409, 'Approved payload changed')
+            if approval['status'] == 'executed':
+                return {'id': approval_id, 'status': 'executed', 'repeated': True}
+            if action == RETRY_DELIVERY:
+                try:
+                    retry = RetryDelivery.model_validate_json(raw)
+                except ValidationError:
+                    raise HTTPException(409, 'Approved payload is invalid')
+                reset = db.execute("""UPDATE workflow_deliveries SET state='queued',attempts=0,next_attempt=0
+                    WHERE run_id=? AND state='failed'""", (retry.run_id,))
+                if reset.rowcount != 1:
+                    raise HTTPException(409, 'Delivery is no longer failed')
+                db.execute("UPDATE approvals SET status='executed' WHERE id=?", (approval_id,))
+                m.audit(db, user['id'], 'approval.executed', {'id': approval_id, 'action': action,
+                        'run_id': retry.run_id, 'requester': approval['actor'], 'reviewer': approval['reviewer']})
+                return {'id': approval_id, 'status': 'executed', 'repeated': False}
+            if action == NOTICE:
+                try:
+                    notice = Notice.model_validate_json(raw)
+                    deliver('approval', approval_id, notice.model_dump())
+                except ValidationError:
+                    raise HTTPException(409, 'Approved payload is invalid')
+                except HTTPException as error:
+                    m.audit(db, user['id'], 'approval.delivery_failed', {'id': approval_id, 'status': error.status_code})
+                    return JSONResponse({'detail': error.detail}, status_code=error.status_code)
+                db.execute("UPDATE approvals SET status='executed' WHERE id=?", (approval_id,))
+                m.audit(db, user['id'], 'approval.executed', {'id': approval_id, 'action': action,
+                        'requester': approval['actor'], 'reviewer': approval['reviewer']})
+                return {'id': approval_id, 'status': 'executed', 'repeated': False}
+            try:
+                change = StatusChange.model_validate_json(raw)
+            except ValidationError:
+                raise HTTPException(409, 'Approved payload is invalid')
+            updated = db.execute('UPDATE records SET status=? WHERE id=? AND kind=? AND status=?',
+                                 (change.new_status, change.record_id, change.kind, change.expected_status))
+            if updated.rowcount != 1:
+                raise HTTPException(409, 'Record missing or status changed since approval')
+            db.execute("UPDATE approvals SET status='executed' WHERE id=?", (approval_id,))
+            m.audit(db, user['id'], 'approval.executed', {
+                'id': approval_id, 'action': ACTION, 'record_id': change.record_id,
+                'kind': change.kind, 'requester': approval['actor'], 'reviewer': approval['reviewer'],
+            })
+        return {'id': approval_id, 'status': 'executed', 'repeated': False}

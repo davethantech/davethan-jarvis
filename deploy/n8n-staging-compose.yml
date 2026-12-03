@@ -1,0 +1,12 @@
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.49.7
+    network_mode: host
+    env_file: /etc/jarvis-staging/n8n.env
+    volumes:
+      - n8n_staging_data:/home/node/.n8n
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+volumes:
+  n8n_staging_data:

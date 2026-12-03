@@ -1,0 +1,26 @@
+[Unit]
+Description=DAVETHAN JARVIS staging agent worker
+After=jarvis-staging.service
+Requires=jarvis-staging.service
+PartOf=jarvis-staging.service
+
+[Service]
+User=jarvis-staging
+Group=jarvis-staging
+WorkingDirectory=/opt/jarvis-staging/current
+EnvironmentFile=/etc/jarvis-staging/app.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/jarvis-staging/current/.venv/bin/python -m agent_queue --supervise
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=150
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+StateDirectory=jarvis-staging
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
