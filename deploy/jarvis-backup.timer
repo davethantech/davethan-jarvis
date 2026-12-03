@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily Davethan JARVIS production database backup
+[Timer]
+OnCalendar=*-*-* 02:15:00
+Persistent=true
+RandomizedDelaySec=5m
+Unit=jarvis-backup.service
+[Install]
+WantedBy=timers.target
