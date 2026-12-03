@@ -14,13 +14,24 @@ from credentials import secret
 ACTION = "n8n.workflow.change"
 MAX_WORKFLOW_BYTES = 100_000
 MAX_NODES = 50
-BLOCKED_NODE_TYPES = {
-    "n8n-nodes-base.code", "n8n-nodes-base.function",
-    "n8n-nodes-base.functionItem", "n8n-nodes-base.executeCommand",
-    "n8n-nodes-base.ssh", "n8n-nodes-base.readWriteFile",
-    "n8n-nodes-base.localFileTrigger", "n8n-nodes-base.ftp",
-    "n8n-nodes-base.sftp",
-}
+# Default-deny workflow nodes. These core nodes support manual/scheduled/webhook
+# entry, branching and data shaping only. Nodes that can call external systems,
+# access credentials, execute code/commands, query databases, or write files
+# require a separately reviewed integration policy before being admitted.
+ALLOWED_NODE_TYPES = frozenset({
+    "n8n-nodes-base.manualTrigger",
+    "n8n-nodes-base.scheduleTrigger",
+    "n8n-nodes-base.webhook",
+    "n8n-nodes-base.respondToWebhook",
+    "n8n-nodes-base.if",
+    "n8n-nodes-base.switch",
+    "n8n-nodes-base.set",
+    "n8n-nodes-base.merge",
+    "n8n-nodes-base.filter",
+    "n8n-nodes-base.limit",
+    "n8n-nodes-base.dateTime",
+    "n8n-nodes-base.noOp",
+})
 
 
 class WorkflowChange(BaseModel):
@@ -112,8 +123,8 @@ def validate_workflow(value):
             raise HTTPException(400, "Workflow node names must be unique and non-empty")
         if not isinstance(node_type, str) or len(node_type) > 200:
             raise HTTPException(400, "Workflow node type is invalid")
-        if node_type in BLOCKED_NODE_TYPES:
-            raise HTTPException(400, f"Node type is prohibited by JARVIS policy: {node_type}")
+        if node_type not in ALLOWED_NODE_TYPES:
+            raise HTTPException(400, f"Node type is not allowlisted by JARVIS policy: {node_type}")
         if not isinstance(node.get("parameters", {}), dict):
             raise HTTPException(400, "Node parameters must be an object")
         position = node.get("position")
@@ -196,16 +207,11 @@ def perform_approved(m, approval, user):
                           body=validate_workflow(change.workflow),
                           params={"publishIfActive": "false"})
     elif operation in {"publish", "unpublish"}:
-        suffix = "publish" if operation == "publish" else "unpublish"
-        try:
-            result = _request("POST", f"/workflows/{change.workflow_id}/{suffix}",
-                              body={}, idempotency_key=key)
-        except HTTPException as error:
-            if error.status_code != 404:
-                raise
-            legacy = "activate" if operation == "publish" else "deactivate"
-            result = _request("POST", f"/workflows/{change.workflow_id}/{legacy}",
-                              body={}, idempotency_key=key)
+        # n8n's public REST API retains activate/deactivate endpoint names;
+        # the editor describes the same lifecycle as publish/unpublish.
+        suffix = "activate" if operation == "publish" else "deactivate"
+        result = _request("POST", f"/workflows/{change.workflow_id}/{suffix}",
+                          body={}, idempotency_key=key)
     else:
         workflow = _request("GET", "/workflows/" + change.workflow_id)
         if workflow.get("active") is not True:
