@@ -95,7 +95,12 @@ def test_workflow_create_requires_independent_approval_and_executes_once(
     approval_id = request.json()["approval_id"]
 
     import deployment_readiness
-    monkeypatch.setattr(deployment_readiness, "require_governed_actions", lambda app: None)
+    readiness_calls = []
+    def allowed_once(app):
+        readiness_calls.append(True)
+        if len(readiness_calls) > 1:
+            raise RuntimeError("subsequent readiness check should not occur on an idempotent result")
+    monkeypatch.setattr(deployment_readiness, "require_governed_actions", allowed_once)
 
     calls = []
     def fake_request(method, path, **kwargs):
@@ -120,6 +125,7 @@ def test_workflow_create_requires_independent_approval_and_executes_once(
     assert second.status_code == 200
     assert second.json()["repeated"] is True
     assert len(calls) == 1
+    assert len(readiness_calls) == 1
     assert calls[0][0:2] == ("POST", "/workflows")
     assert calls[0][2]["idempotency_key"]
 
