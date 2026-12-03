@@ -30,7 +30,7 @@ BLOCKED_NODE_TYPES = {
 class WorkflowChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operation: Literal['create', 'update', 'publish', 'unpublish', 'trigger']
-    workflow_id: str | None = Field(default=None, min_length=1, max_length=128, pattern=r'^[A-Za-z0-9_-]+
+    workflow_id: str | None = Field(default=None, min_length=1, max_length=128, pattern="^[A-Za-z0-9_-]+$")
     workflow: dict | None = None
     payload: dict | None = None
 
