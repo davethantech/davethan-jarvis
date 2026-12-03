@@ -98,6 +98,16 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -c "import os, psycopg; c=psycopg.connect(os.environ['JARVIS_TEST_POSTGRES_URL'],autocommit=True); c.execute('CREATE EXTENSION IF NOT EXISTS vector'); c.close()"
       - run: python -m pytest -q tests/test_postgres.py
+      - name: Verify verified SQLite-to-PostgreSQL data migration
+        env:
+          PGHOST: 127.0.0.1
+          PGUSER: jarvis_test
+          PGPASSWORD: disposable_ci_only
+          JARVIS_TEST_MIGRATION_URL: postgresql://jarvis_test:disposable_ci_only@127.0.0.1:5432/jarvis_migration_test
+        run: |
+          createdb --maintenance-db=jarvis_test jarvis_migration_test
+          psql -X -v ON_ERROR_STOP=1 -d jarvis_migration_test -c 'CREATE EXTENSION vector'
+          python -m pytest -q tests/test_sqlite_postgres_migration.py
       - name: Validate staging database boundaries and restore
         env:
           JARVIS_STAGING_CONFIRM: isolated
