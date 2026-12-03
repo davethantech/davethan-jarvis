@@ -250,7 +250,8 @@ jobs:
               fi
               n8n import:credentials --input=/tmp/n8n-fixtures.json
               n8n import:workflow --separate --input=/tmp/jarvis-workflows
-              n8n execute --id=jarvisHealthSmoke
+              # The CLI execution process starts its own task broker while the main n8n server uses 5679.
+              N8N_RUNNERS_BROKER_PORT=5680 n8n execute --id=jarvisHealthSmoke
               n8n publish:workflow --id=jarvisWF01Report
               n8n publish:workflow --id=jarvisWF15Report
               for workflow in WF02 WF03 WF04 WF05 WF06 WF07 WF08 WF09 WF10 WF11 WF12 WF13 WF14 WF16 WF17 WF18 WF19 WF20; do
