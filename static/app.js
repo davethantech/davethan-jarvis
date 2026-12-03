@@ -1,4 +1,4 @@
-let user=null;const $=id=>document.getElementById(id);const modules=['applications','repositories','incidents','workflows','sales','projects','support','finance','hr','subscriptions'];function el(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e}async function api(path,method='GET',body){const r=await fetch('/api/'+path,{method,headers:{'Content-Type':'application/json','X-CSRF-Token':user?.csrf||''},...(body?{body:JSON.stringify(body)}:{})});const d=r.status===204?null:await r.json();if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:'Request failed');return d}function showError(e){$('error').textContent=e.message}function form(fields,submit){const f=el('form');for(const [name,type] of fields){const l=el('label',name);const i=el(type==='textarea'?'textarea':'input');i.name=name;if(type!=='textarea')i.type=type;i.required=true;l.append(i);f.append(l)}f.append(el('button','Submit'));f.onsubmit=async e=>{e.preventDefault();try{await submit(Object.fromEntries(new FormData(f)));$('error').textContent=''}catch(e){showError(e)}};return f}async function page(p){disposeAssistant();$('title').textContent=p[0].toUpperCase()+p.slice(1);const c=$('content');c.replaceChildren();$('error').textContent='';try{if(p==='overview'){const d=await api('dashboard');const cards=el('div');cards.className='cards';for(const [k,v] of Object.entries(d.counts)){const x=el('div',k);x.className='card';x.append(el('strong',v));cards.append(x)}c.append(cards,el('h2','Integration status'),el('pre',JSON.stringify(d.integrations,null,2)));return}if(p==='briefing'){c.append(el('pre',JSON.stringify(await api('briefing'),null,2)));return}if(p==='operations health'){await operationsHealth(c);return}if(p==='workflow history'){await workflowHistory(c);return}if(p==='automation catalog'){const out=el('pre');for(const w of await api('workflow-catalog')){const b=el('button',w.id+' · '+w.name);b.onclick=async()=>{try{out.textContent=JSON.stringify(await api('workflow-catalog/'+w.id+'/run','POST'),null,2)}catch(e){showError(e)}};c.append(b)}c.append(out);return}if(p==='agent profiles'){await agentProfilesPage(c);return}if(p==='knowledge'){knowledgePage(c);return}if(p==='integrations'){const out=el('pre');c.append(el('pre',JSON.stringify(await api('integrations'),null,2)));for(const [label,path] of [['Read mailbox headers','mail/preview'],['List n8n workflows','n8n/workflows'],['Read configured GitHub activity','github/activity']]){const b=el('button',label);b.onclick=async()=>{try{out.textContent=JSON.stringify(await api(path),null,2)}catch(e){showError(e)}};c.append(b)}c.append(out);return}if(p==='conversations'){await conversationsPage(c);return}if(p==='assistant'){personalAssistantPage(c);return}if(p==='approvals'){const out=el('div');c.append(form([['action','text'],['payload','textarea']],async v=>{await api('approvals','POST',{action:v.action,payload:JSON.parse(v.payload)});await page(p)}),el('p','Actions: email.send, deployment.request, record.change. Approval does not execute anything.'),out);for(const a of await api('approvals')){const box=el('div');box.className='card';box.append(el('pre',JSON.stringify(a,null,2)));if(a.status==='pending'&&a.actor!==user.id&&['admin','leadership'].includes(user.role)){for(const decision of ['approved','rejected']){const b=el('button',decision);b.onclick=async()=>{try{await api('approvals/'+a.id+'/decision','POST',{decision,payload_hash:a.payload_hash});await page(p)}catch(e){showError(e)}};box.append(b)}}if(user.role==='admin'&&a.status==='approved'&&['record.status.change','notification.relay','workflow.delivery.retry'].includes(a.action)){const execute=el('button','Execute approved action');execute.onclick=async()=>{if(!window.confirm('Execute this independently approved action?'))return;execute.disabled=true;try{await api('approvals/'+a.id+'/execute','POST');await page(p)}catch(e){showError(e);execute.disabled=false}};box.append(execute)}out.append(box)}return}if(p==='public monitoring'||p==='public github'){const out=el('pre');const b=el('button','Run read-only check');b.onclick=async()=>{try{out.textContent=JSON.stringify(await api(p==='public monitoring'?'monitor/public':'github/public'),null,2)}catch(e){showError(e)}};c.append(el('p','Optional public network reads; disabled by default.'),b,out);return}if(p==='audit'){await auditPage(c);return}if(p==='users and roles'){await userRolesPage(c);return}const out=el('pre',JSON.stringify(await api('records/'+p),null,2));c.append(out);if(user.role==='admin')c.append(form([['name','text'],['status','text'],['notes','textarea']],async v=>{await api('records','POST',{...v,kind:p});await page(p)}))}catch(e){showError(e)}}function enter(){ $('login').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;const nav=$('nav');nav.replaceChildren();for(const p of ['overview','briefing','assistant','conversations','knowledge',...modules.filter(x=>user.role==='admin'||!['sales','finance','hr','support'].includes(x)),'approvals',...(user.role==='admin'?['public monitoring','public github','automation catalog','workflow history','operations health','agent profiles','integrations','users and roles']:[]),...(['admin','leadership'].includes(user.role)?['audit']:[])]){const b=el('button',p[0].toUpperCase()+p.slice(1));b.onclick=()=>page(p);nav.append(b)}page('overview')}$('loginForm').onsubmit=async e=>{e.preventDefault();try{await api('login','POST',Object.fromEntries(new FormData(e.target)));user=await api('me');enter()}catch(e){showError(e)}};$('logout').onclick=async()=>{disposeAssistant();try{await api('logout','POST');location.reload()}catch(e){showError(e)}};api('me').then(u=>{user=u;enter()}).catch(()=>{});
+let user=null;const $=id=>document.getElementById(id);const modules=['applications','repositories','incidents','workflows','sales','projects','support','finance','hr','subscriptions'];function el(tag,text){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e}async function api(path,method='GET',body){const r=await fetch('/api/'+path,{method,headers:{'Content-Type':'application/json','X-CSRF-Token':user?.csrf||''},...(body?{body:JSON.stringify(body)}:{})});const d=r.status===204?null:await r.json();if(!r.ok)throw Error(typeof d.detail==='string'?d.detail:'Request failed');return d}function showError(e){$('error').textContent=e.message}function form(fields,submit){const f=el('form');for(const [name,type] of fields){const l=el('label',name);const i=el(type==='textarea'?'textarea':'input');i.name=name;if(type!=='textarea')i.type=type;i.required=true;l.append(i);f.append(l)}f.append(el('button','Submit'));f.onsubmit=async e=>{e.preventDefault();try{await submit(Object.fromEntries(new FormData(f)));$('error').textContent=''}catch(e){showError(e)}};return f}async function page(p){disposeAssistant();$('title').textContent=p[0].toUpperCase()+p.slice(1);const c=$('content');c.replaceChildren();$('error').textContent='';try{if(p==='overview'){const d=await api('dashboard');const cards=el('div');cards.className='cards';for(const [k,v] of Object.entries(d.counts)){const x=el('div',k);x.className='card';x.append(el('strong',v));cards.append(x)}c.append(cards,el('h2','Integration status'),el('pre',JSON.stringify(d.integrations,null,2)));return}if(p==='briefing'){c.append(el('pre',JSON.stringify(await api('briefing'),null,2)));return}if(p==='operations health'){await operationsHealth(c);return}if(p==='workflow history'){await workflowHistory(c);return}if(p==='automation catalog'){const out=el('pre');for(const w of await api('workflow-catalog')){const b=el('button',w.id+' · '+w.name);b.onclick=async()=>{try{out.textContent=JSON.stringify(await api('workflow-catalog/'+w.id+'/run','POST'),null,2)}catch(e){showError(e)}};c.append(b)}c.append(out);return}if(p==='agent profiles'){await agentProfilesPage(c);return}if(p==='knowledge'){knowledgePage(c);return}if(p==='integrations'){const out=el('pre');c.append(el('pre',JSON.stringify(await api('integrations'),null,2)));for(const [label,path] of [['Read mailbox headers','mail/preview'],['List n8n workflows','n8n/workflows'],['Read configured GitHub activity','github/activity']]){const b=el('button',label);b.onclick=async()=>{try{out.textContent=JSON.stringify(await api(path),null,2)}catch(e){showError(e)}};c.append(b)}c.append(out);return}if(p==='n8n workflows'){await n8nWorkflowsPage(c);return}if(p==='conversations'){await conversationsPage(c);return}if(p==='assistant'){personalAssistantPage(c);return}if(p==='approvals'){const out=el('div');c.append(form([['action','text'],['payload','textarea']],async v=>{await api('approvals','POST',{action:v.action,payload:JSON.parse(v.payload)});await page(p)}),el('p','Actions: email.send, deployment.request, record.change. Approval does not execute anything.'),out);for(const a of await api('approvals')){const box=el('div');box.className='card';box.append(el('pre',JSON.stringify(a,null,2)));if(a.status==='pending'&&a.actor!==user.id&&['admin','leadership'].includes(user.role)){for(const decision of ['approved','rejected']){const b=el('button',decision);b.onclick=async()=>{try{await api('approvals/'+a.id+'/decision','POST',{decision,payload_hash:a.payload_hash});await page(p)}catch(e){showError(e)}};box.append(b)}}if(user.role==='admin'&&a.status==='approved'&&['record.status.change','notification.relay','workflow.delivery.retry','n8n.workflow.change'].includes(a.action)){const execute=el('button','Execute approved action');execute.onclick=async()=>{if(!window.confirm('Execute this independently approved action?'))return;execute.disabled=true;try{await api('approvals/'+a.id+'/execute','POST');await page(p)}catch(e){showError(e);execute.disabled=false}};box.append(execute)}out.append(box)}return}if(p==='public monitoring'||p==='public github'){const out=el('pre');const b=el('button','Run read-only check');b.onclick=async()=>{try{out.textContent=JSON.stringify(await api(p==='public monitoring'?'monitor/public':'github/public'),null,2)}catch(e){showError(e)}};c.append(el('p','Optional public network reads; disabled by default.'),b,out);return}if(p==='audit'){await auditPage(c);return}if(p==='users and roles'){await userRolesPage(c);return}const out=el('pre',JSON.stringify(await api('records/'+p),null,2));c.append(out);if(user.role==='admin')c.append(form([['name','text'],['status','text'],['notes','textarea']],async v=>{await api('records','POST',{...v,kind:p});await page(p)}))}catch(e){showError(e)}}function enter(){ $('login').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;const nav=$('nav');nav.replaceChildren();for(const p of ['overview','briefing','assistant','conversations','knowledge',...modules.filter(x=>user.role==='admin'||!['sales','finance','hr','support'].includes(x)),'approvals',...(user.role==='admin'?['public monitoring','public github','automation catalog','workflow history','n8n workflows','operations health','agent profiles','integrations','users and roles']:[]),...(['admin','leadership'].includes(user.role)?['audit']:[])]){const b=el('button',p[0].toUpperCase()+p.slice(1));b.onclick=()=>page(p);nav.append(b)}page('overview')}$('loginForm').onsubmit=async e=>{e.preventDefault();try{await api('login','POST',Object.fromEntries(new FormData(e.target)));user=await api('me');enter()}catch(e){showError(e)}};$('logout').onclick=async()=>{disposeAssistant();try{await api('logout','POST');location.reload()}catch(e){showError(e)}};api('me').then(u=>{user=u;enter()}).catch(()=>{});
 
 
 async function conversationsPage(container) {
@@ -164,6 +164,125 @@ async function agentProfilesPage(pageContent) {
         card.append(task, voiceControls(taskInput), output);
         container.append(card);
     }
+}
+
+
+
+async function n8nWorkflowsPage(container) {
+    const output = el('pre');
+    const list = el('div');
+    const refresh = el('button', 'Refresh live n8n workflows');
+    const explanation = el('p', 'Workflow changes are submitted as approval requests. An independent reviewer must approve the exact request, then an authorised manager must execute it. No workflow is changed by submitting a request.');
+    container.append(explanation, refresh, list);
+
+    async function requestChange(body) {
+        const result = await api('approval-actions/n8n-workflow', 'POST', body);
+        output.textContent = JSON.stringify({
+            approval_id: result.approval_id,
+            status: result.status,
+            operation: result.operation,
+            requires_independent_approval: result.requires_independent_approval
+        }, null, 2);
+    }
+
+    const createForm = form([['workflow_json', 'textarea']], async values => {
+        await requestChange({operation: 'create', workflow: JSON.parse(values.workflow_json)});
+        createForm.reset();
+    });
+    createForm.querySelector('textarea').value = JSON.stringify({
+        name: 'JARVIS - New workflow draft',
+        nodes: [{
+            id: 'c8b7a95e-2e1f-4d73-a041-1b6d68a10001',
+            name: 'Manual Trigger',
+            type: 'n8n-nodes-base.manualTrigger',
+            typeVersion: 1,
+            position: [240, 300],
+            parameters: {}
+        }],
+        connections: {},
+        settings: {}
+    }, null, 2);
+    createForm.querySelector('textarea').maxLength = 100000;
+    createForm.querySelector('button').textContent = 'Request workflow creation';
+    const createTitle = el('h2', 'Create workflow draft');
+    container.append(createTitle, createForm);
+
+    const updateForm = form([['workflow_id', 'text'], ['workflow_json', 'textarea']], async values => {
+        await requestChange({
+            operation: 'update',
+            workflow_id: values.workflow_id.trim(),
+            workflow: JSON.parse(values.workflow_json)
+        });
+        updateForm.reset();
+    });
+    updateForm.querySelector('textarea').maxLength = 100000;
+    updateForm.querySelector('button').textContent = 'Request workflow update';
+    container.append(el('h2', 'Update an existing workflow'), updateForm);
+
+    const triggerForm = form([['workflow_id', 'text'], ['payload_json', 'textarea']], async values => {
+        await requestChange({
+            operation: 'trigger',
+            workflow_id: values.workflow_id.trim(),
+            payload: JSON.parse(values.payload_json)
+        });
+        triggerForm.reset();
+    });
+    triggerForm.querySelector('textarea').value = '{}';
+    triggerForm.querySelector('button').textContent = 'Request webhook trigger';
+    container.append(el('h2', 'Trigger a published POST-webhook workflow'), triggerForm);
+
+    async function load() {
+        refresh.disabled = true;
+        try {
+            const workflows = await api('n8n/workflows');
+            list.replaceChildren();
+            if (!workflows.length) {
+                list.append(el('p', 'The n8n API is connected. No workflows exist yet.'));
+            }
+            for (const workflow of workflows) {
+                const card = el('section');
+                card.className = 'card';
+                const state = workflow.active ? 'Published' : 'Unpublished';
+                card.append(el('h3', workflow.name), el('p', workflow.id + ' · ' + state));
+                const lifecycle = el('button', workflow.active ? 'Request unpublish' : 'Request publish');
+                lifecycle.onclick = async () => {
+                    lifecycle.disabled = true;
+                    try {
+                        await requestChange({
+                            operation: workflow.active ? 'unpublish' : 'publish',
+                            workflow_id: String(workflow.id)
+                        });
+                    } catch (error) {
+                        showError(error);
+                    } finally {
+                        lifecycle.disabled = false;
+                    }
+                };
+                const executions = el('button', 'Load executions');
+                executions.onclick = async () => {
+                    executions.disabled = true;
+                    try {
+                        const rows = await api('n8n/workflows/' + encodeURIComponent(workflow.id) + '/executions');
+                        output.textContent = JSON.stringify(rows, null, 2);
+                    } catch (error) {
+                        showError(error);
+                    } finally {
+                        executions.disabled = false;
+                    }
+                };
+                card.append(lifecycle, executions);
+                list.append(card);
+            }
+        } catch (error) {
+            showError(error);
+            list.replaceChildren(el('p', 'Could not read the live n8n workflow inventory. Check the Integrations page and service connection.'));
+        } finally {
+            refresh.disabled = false;
+        }
+    }
+    refresh.onclick = load;
+    container.append(output);
+    await load();
 }
 
 
