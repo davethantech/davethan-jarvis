@@ -229,7 +229,7 @@ jobs:
             -v "$PWD/tests/n8n-observations.mjs:/tmp/n8n-observations.mjs:ro" \
             -v "$RUNNER_TEMP/jarvis-provider-events.json:/tmp/jarvis-provider-events.json:ro" \
             -v "$RUNNER_TEMP/n8n-fixtures.json:/tmp/n8n-fixtures.json:ro" \
-            docker.n8n.io/n8nio/n8n:2.49.7 -ec '
+            docker.n8n.io/n8nio/n8n:3.4.3 -ec '
               n8n import:credentials --input=/tmp/n8n-fixtures.json
               n8n import:workflow --separate --input=/tmp/jarvis-workflows
               n8n execute --id=jarvisHealthSmoke
