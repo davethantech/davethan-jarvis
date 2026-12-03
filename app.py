@@ -1,4 +1,4 @@
-"""Isolated Davethan Jarvis pilot. No production writes or automatic external actions."""
+"""Davethan Jarvis API with gated, independently approved production actions."""
 import os, secrets, hashlib, hmac, json, time, urllib.request, urllib.error
 from contextlib import contextmanager, asynccontextmanager
 from pathlib import Path
@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import asyncio
 import logging
 import audit_integrity
+import production_readiness
 import hosted_voice
 from credentials import secret
 
@@ -36,7 +37,7 @@ async def lifespan(app):
     finally:
         sweep.cancel()
         await asyncio.gather(sweep, return_exceptions=True)
-app=FastAPI(lifespan=lifespan,title='Davethan Jarvis isolated pilot',version='0.4.0-dev',docs_url=None,redoc_url=None,openapi_url=None)
+app=FastAPI(lifespan=lifespan,title='Davethan Jarvis',version='0.4.0',docs_url=None,redoc_url=None,openapi_url=None)
 if hosts := os.getenv('JARVIS_ALLOWED_HOSTS', '').strip():
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=[host.strip() for host in hosts.split(',')])
 ROLES={'admin':{'read','audit','manage','approve','knowledge','chat'},'leadership':{'read','audit','approve','chat'},'employee':{'read','chat'}}
@@ -105,9 +106,21 @@ def personal_asset(request: Request):
 @app.get('/api/health')
 def health():
     with db() as c: c.execute('SELECT 1').fetchone()
-    return {'status':'ok','mode':'isolated-pilot','production_actions':False}
+    readiness = production_readiness.evaluate(sys.modules[__name__])
+    return {'status':'ok','mode':readiness['mode'],'production_actions':readiness['production_actions']}
+
+@app.get('/api/runtime')
+def runtime_configuration():
+    return {'google_sso_required': os.getenv('JARVIS_REQUIRE_GOOGLE_SSO') == '1'}
+
+@app.get('/api/production/readiness')
+def production_readiness_status(u=Depends(perm('manage'))):
+    return production_readiness.evaluate(sys.modules[__name__], deep=True, verify_integrations=True)
+
 @app.post('/api/login')
 def login(body:Login,request:Request,response:Response):
+    if os.getenv('JARVIS_REQUIRE_GOOGLE_SSO') == '1':
+        raise HTTPException(403,'Password sign-in is disabled. Continue with Google Workspace.')
     email=body.email.strip().lower(); key=digest(email+'|'+(request.client.host if request.client else 'unknown')); t=int(time.time())
     with db() as c:
         attempt = c.execute(
@@ -167,7 +180,9 @@ def dashboard(u=Depends(perm('read'))):
         'n8n': integration_configuration('JARVIS_N8N_ENABLED', ('JARVIS_N8N_URL', 'N8N_API_KEY')),
         'production monitoring': 'not implemented',
     }
-    return {'counts':counts,'pending_approvals':pending,'integrations':integrations,'production_actions':False}
+    readiness = production_readiness.evaluate(sys.modules[__name__])
+    return {'counts':counts,'pending_approvals':pending,'integrations':integrations,
+            'production_actions':readiness['production_actions'],'production_mode':readiness['mode']}
 class Record(BaseModel):
     kind:str; name:str=Field(min_length=1,max_length=200); status:str=Field(max_length=100); notes:str=Field(default='',max_length=4000)
 @app.get('/api/records/{kind}')
