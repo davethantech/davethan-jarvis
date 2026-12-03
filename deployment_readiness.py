@@ -73,7 +73,10 @@ def assess(m, *, verify_n8n=False):
 
     google_required = ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI", "GOOGLE_ALLOWED_DOMAIN")
     google_values = {name: _secret(name) for name in google_required}
-    redirect = urlsplit(google_values["GOOGLE_REDIRECT_URI"])
+    try:
+        redirect = urlsplit(google_values["GOOGLE_REDIRECT_URI"])
+    except ValueError:
+        redirect = urlsplit("")
     sso_ok = (
         _flag("JARVIS_GOOGLE_ENABLED")
         and all(google_values.values())
@@ -111,8 +114,12 @@ def assess(m, *, verify_n8n=False):
 
     n8n_url = _secret("JARVIS_N8N_URL")
     n8n_key = _secret("N8N_API_KEY")
-    parsed_n8n = urlsplit(n8n_url)
-    loopback = parsed_n8n.hostname in {"127.0.0.1", "localhost", "::1"}
+    try:
+        parsed_n8n = urlsplit(n8n_url)
+        loopback = parsed_n8n.hostname in {"127.0.0.1", "localhost", "::1"}
+    except ValueError:
+        parsed_n8n = urlsplit("")
+        loopback = False
     n8n_configured = (
         _flag("JARVIS_N8N_ENABLED") and bool(n8n_key) and bool(parsed_n8n.hostname)
         and parsed_n8n.scheme in {"https", "http"}
@@ -198,7 +205,10 @@ def assess(m, *, verify_n8n=False):
 
 
 def require_governed_actions(m):
-    result = assess(m, verify_n8n=True)
+    try:
+        result = assess(m, verify_n8n=True)
+    except Exception as error:
+        raise RuntimeError("Production action readiness could not be verified; execution is locked.") from error
     if not result["production_actions"]:
         raise RuntimeError("Production action readiness is blocked: " + ", ".join(result["blockers"]))
     return result
