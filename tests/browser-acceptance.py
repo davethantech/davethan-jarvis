@@ -223,7 +223,7 @@ def exercise(origin, password):
         expect(page.get_by_role('button', name='Operations health', exact=True)).to_have_count(0)
         page.evaluate('navigator.serviceWorker.ready')
         assert page.evaluate("""async () => {
-            const requests = await (await caches.open('davethan-jarvis-shell-v1')).keys();
+            const requests = await (await caches.open('davethan-jarvis-shell-v3')).keys();
             return requests.length > 0 && requests.every(request => !new URL(request.url).pathname.startsWith('/api/'));
         }""")
         page.context.set_offline(True)
