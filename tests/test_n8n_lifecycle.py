@@ -21,12 +21,23 @@ def valid_workflow(name="JARVIS test workflow"):
     }
 
 
-def test_workflow_definition_rejects_code_execution_and_bad_connections():
-    unsafe = valid_workflow()
-    unsafe["nodes"][0]["type"] = "n8n-nodes-base.executeCommand"
-    with pytest.raises(HTTPException) as error:
-        n8n_lifecycle.validate_workflow(unsafe)
-    assert error.value.status_code == 400
+def test_workflow_definition_uses_default_deny_node_policy_and_checks_graph():
+    for node_type in (
+        "n8n-nodes-base.executeCommand",
+        "n8n-nodes-base.code",
+        "n8n-nodes-base.httpRequest",
+        "n8n-nodes-base.gmail",
+        "community.example.unknownNode",
+    ):
+        unsafe = valid_workflow()
+        unsafe["nodes"][0]["type"] = node_type
+        with pytest.raises(HTTPException) as error:
+            n8n_lifecycle.validate_workflow(unsafe)
+        assert error.value.status_code == 400
+
+    safe = valid_workflow()
+    safe["nodes"][0]["type"] = "n8n-nodes-base.scheduleTrigger"
+    assert n8n_lifecycle.validate_workflow(safe)["nodes"][0]["type"] == "n8n-nodes-base.scheduleTrigger"
 
     broken = valid_workflow()
     broken["connections"] = {"Manual Trigger": {"main": [[{
@@ -34,6 +45,31 @@ def test_workflow_definition_rejects_code_execution_and_bad_connections():
     }]]}}
     with pytest.raises(HTTPException):
         n8n_lifecycle.validate_workflow(broken)
+
+
+@pytest.mark.parametrize(
+    ("operation", "expected_path"),
+    [
+        ("publish", "/workflows/workflow_123/activate"),
+        ("unpublish", "/workflows/workflow_123/deactivate"),
+    ],
+)
+def test_publish_lifecycle_uses_n8n_public_api_paths(monkeypatch, operation, expected_path):
+    calls = []
+
+    def fake_request(method, path, **kwargs):
+        calls.append((method, path, kwargs))
+        return {"id": "workflow_123", "active": operation == "publish"}
+
+    monkeypatch.setattr(n8n_lifecycle, "_request", fake_request)
+    approval = {
+        "id": 91,
+        "payload_hash": "fixture-hash",
+        "payload": json.dumps({"operation": operation, "workflow_id": "workflow_123"}),
+    }
+    n8n_lifecycle.perform_approved(None, approval, {"id": 1})
+    assert calls[0][0:2] == ("POST", expected_path)
+    assert calls[0][2]["idempotency_key"]
 
 
 def test_workflow_create_requires_independent_approval_and_executes_once(
