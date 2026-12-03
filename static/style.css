@@ -1,4 +1,4 @@
-500;600;700&family=Manrope:wght@500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap');
 :root{
   color-scheme:light;
   --canvas:#f3f6fa;--surface:#fff;--surface-soft:#f8fafc;--surface-muted:#edf2f7;
@@ -248,40 +248,3 @@ body[data-theme=dark] .personal-assistant textarea{background:var(--surface-soft
 }
 @media(max-width:390px){.metric-grid,.integration-grid{grid-template-columns:1fr}.brand-name{font-size:17px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
-
-.conversation-list{display:flex;flex-wrap:wrap;gap:8px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
-.conversation-detail{display:grid;gap:14px;min-width:0}
-.conversation-history{display:grid;gap:12px}
-.conversation-turn{padding:15px 17px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
-.conversation-turn h3{font-size:12px;color:var(--muted-strong)}
-.conversation-turn pre{font-size:12px}
-.workflow-list,.agent-grid,.user-list,.readiness-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
-.workflow-card,.agent-card,.user-card,.readiness-card{display:grid;align-content:start;gap:12px}
-.workflow-top,.readiness-headline,.readiness-check-top,.user-identity{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
-.workflow-top h3,.readiness-check-top h3{margin:0;color:var(--ink-strong);font:700 14px Manrope,var(--font)}
-.workflow-top small,.user-identity small{display:block;margin-top:5px;color:var(--muted);font-size:10px}
-.readiness-summary h2{font:800 20px Manrope,var(--font);margin:0;color:var(--ink-strong)}
-.readiness-summary>div:first-child p{margin:0 0 5px;color:var(--accent);font-size:9px;font-weight:800;letter-spacing:.14em}
-.readiness-summary>p,.readiness-summary>small,.readiness-card>p,.readiness-connection>p{font-size:11px;color:var(--muted-strong)}
-.readiness-footnote{background:var(--surface-soft)}
-.readiness-footnote>strong{display:block;color:var(--ink-strong)}
-.readiness-footnote>p{font-size:11px;color:var(--muted);margin:5px 0 0}
-.user-identity{align-items:center;justify-content:flex-start}
-.user-identity>div{min-width:0;flex:1}
-.user-identity strong{display:block;overflow-wrap:anywhere;font-size:12px}
-.user-avatar{display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:var(--accent-soft);color:var(--accent);font-weight:800}
-.user-card label{margin-top:5px}
-.service-health-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
-.service-health-item{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-soft)}
-.service-health-item strong{font-size:11px;text-transform:capitalize}
-.service-health-item small{font-size:9px;color:var(--muted)}
-.agent-heading{display:flex;align-items:center;gap:10px;color:var(--ink-strong);font:700 15px Manrope,var(--font)}
-.agent-heading>span{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;background:var(--accent-soft);color:var(--accent)}
-.knowledge-results,.knowledge-grid,.history-details{display:grid;gap:12px}
-.knowledge-source h3,.knowledge-answer h3{margin:0 0 8px;font:700 13px Manrope,var(--font);color:var(--ink-strong)}
-.knowledge-source p,.knowledge-answer p{margin:0;color:var(--muted-strong);font-size:12px}
-.knowledge-source small{display:block;margin-top:10px;color:var(--muted);font-size:10px}
-.result-panel .surface-card{box-shadow:none}
-body[data-theme=dark] .conversation-turn{background:var(--surface);border-color:var(--line)}
-@media(max-width:1050px){.workflow-list,.agent-grid,.readiness-grid{grid-template-columns:1fr}.service-health-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:620px){.service-health-grid{grid-template-columns:1fr}.workflow-top,.approval-top,.readiness-headline{flex-direction:column}.detail-grid{grid-template-columns:1fr}}

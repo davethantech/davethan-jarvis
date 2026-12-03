@@ -39,7 +39,7 @@ const NAV_GROUPS = [
         ['support','Support','◌'],['finance','Finance','＄'],['hr','HR','♙'],['subscriptions','Subscriptions','▧']
     ]},
     {title:'Automation', items:[
-        ['n8n workflows','n8n workflows','⌘'],['automation catalog','Automation catalog','▤'],
+        ['n8n workflows','N8n workflows','⌘'],['automation catalog','Automation catalog','▤'],
         ['workflow history','Workflow history','◷'],['agent profiles','Agent profiles','✧']
     ]},
     {title:'Governance', items:[
@@ -1199,46 +1199,4 @@ async function automationCatalogPage(container) {
         card.append(run,output);grid.append(card);
     });
     container.append(grid);
-}
-
- {
-    const panel = el('div');
-    const refresh = el('button', 'Refresh operations health');
-    container.append(refresh, panel);
-    async function load() {
-        refresh.disabled = true;
-        try {
-            const status = await api('operations/queue-health');
-            panel.replaceChildren(el('p', 'Overall status: ' + status.status));
-            const services = el('ul');
-            for (const [name, state] of Object.entries(status.services)) {
-                const age = state.age_seconds === undefined ? '' : ' (' + state.age_seconds + ' seconds old)';
-                services.append(el('li', name + ' · ' + state.status + age));
-            }
-            panel.append(services, el('pre', JSON.stringify({
-                agent_jobs: status.agent_jobs, workflow_deliveries: status.workflow_deliveries,
-                expired_agent_leases: status.expired_agent_leases,
-            }, null, 2)));
-            for (const run of status.failed_delivery_runs) {
-                const button = el('button', 'Request retry approval for run ' + run);
-                button.onclick = async () => {
-                    button.disabled = true;
-                    try {
-                        const result = await api('approval-actions/retry-delivery', 'POST', {run_id: run});
-                        button.replaceWith(el('p', 'Approval request ' + result.id + ' submitted.'));
-                    } catch (error) {
-                        showError(error);
-                        button.disabled = false;
-                    }
-                };
-                panel.append(button);
-            }
-        } catch (error) {
-            showError(error);
-        } finally {
-            refresh.disabled = false;
-        }
-    }
-    refresh.onclick = load;
-    await load();
 }

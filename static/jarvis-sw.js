@@ -1,4 +1,4 @@
-const CACHE = 'davethan-jarvis-shell-v3';
+const CACHE = 'davethan-jarvis-shell-v2';
 const STATIC = new Set(['/offline.html', '/style.css', '/personal.css', '/jarvis-192.png', '/jarvis-512.png']);
 
 self.addEventListener('install', event => {
