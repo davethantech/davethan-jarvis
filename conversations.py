@@ -123,6 +123,7 @@ def install(m):
                     style = json.loads(saved['preferences']).get('mode', 'focused')
 
         sources = []
+        tools_used = []
         if os.getenv('JARVIS_AI_ENABLED') == '1':
             provider_sources = []
             provider = os.getenv('JARVIS_LLM_PROVIDER', 'ollama').strip().lower()
@@ -153,7 +154,10 @@ def install(m):
                     tool_result = None
                 if tool_result is not None:
                     answer, tool_evidence = tool_result
-                    mode = 'openai; conversation history; permission-checked read-only tools'
+                    tools_used = sorted({item['tool'] for item in tool_evidence if item.get('tool')})
+                    mode = 'openai; conversation history'
+                    if tools_used:
+                        mode += '; read-only tools: ' + ', '.join(tools_used)
                 else:
                     answer = generate(b.prompt, prior, provider_sources)
                     mode = f'{provider}; local conversation history'
@@ -193,7 +197,8 @@ def install(m):
             m.audit(c, u['id'], 'conversation.turn', {
                 'conversation_id': cid, 'turn_id': tid, 'source_ids': sources, 'mode': mode,
             })
-        return {'id': tid, 'answer': answer, 'sources': sources, 'mode': mode}, [answer]
+        return {'id': tid, 'answer': answer, 'sources': sources, 'mode': mode,
+                'tools_used': tools_used}, [answer]
 
     @m.app.post('/api/conversations/{cid}/turns')
     def turn(cid: int, b: Turn, u=Depends(m.perm('chat'))):
@@ -208,7 +213,7 @@ def install(m):
                 yield json.dumps({'type': 'text', 'text': ('\n\n' if index else '') + block}) + '\n'
             yield json.dumps({
                 'type': 'done', 'id': result['id'], 'sources': result['sources'],
-                'mode': result['mode'],
+                'mode': result['mode'], 'tools_used': result['tools_used'],
             }) + '\n'
 
         return StreamingResponse(
