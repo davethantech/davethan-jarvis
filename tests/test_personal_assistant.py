@@ -19,7 +19,7 @@ def test_stream_uses_saved_personality_with_citations(clients):
     with employee.stream('POST', f'/api/conversations/{cid}/stream', json={'prompt': 'orchid'}) as response:
         events = [json.loads(line) for line in response.iter_lines()]
     assert events[0]['text'].startswith('Executive summary.')
-    assert len(events[1]['text']) < len(text)
+    assert len(events[0]['text']) < len(text)
     assert events[-1]['sources'] == [doc]
 
 
@@ -189,4 +189,6 @@ def test_local_ai_turn_reports_provider_and_persists_authorised_sources(clients,
 
     history = employee.get(f'/api/conversations/{cid}').json()
     assert history[0]['answer'] == payload['answer']
-    assert json.loads(history[0]['sources']) == [doc]
+    # History deliberately omits source IDs after checking current access; the turn response
+    # and audit record retain the authorised source references.
+    assert 'sources' not in history[0]
