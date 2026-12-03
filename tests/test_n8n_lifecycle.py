@@ -64,7 +64,8 @@ def test_workflow_create_requires_independent_approval_and_executes_once(
     monkeypatch.setattr(n8n_lifecycle, "_request", fake_request)
 
     path = f"/api/approvals/{approval_id}"
-    assert admin.post(path + "/execute").status_code == 409
+    assert admin.post(path + "/execute").status_code == 403
+    assert calls == []  # requester cannot execute before independent approval
     pending = reviewer.get("/api/approvals").json()
     approval = next(item for item in pending if item["id"] == approval_id)
     decision = {"decision": "approved", "payload_hash": approval["payload_hash"]}
