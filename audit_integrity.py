@@ -89,6 +89,43 @@ def verify(db):
             'head_id': head, 'head_mac': previous}
 
 
+
+def bootstrap_existing(db):
+    """Sign the existing unsigned audit history once as an explicit activation baseline.
+
+    This does not prove that legacy records were untampered before this operation.
+    It refuses to overwrite or silently re-sign any chain that already has signatures.
+    """
+    signing = key()
+    if not signing:
+        raise ValueError('Configure JARVIS_AUDIT_HMAC_KEY before signing the audit baseline')
+    chain = state(db)
+    signatures = db.execute('SELECT count(*) AS n FROM audit_signatures').fetchone()['n']
+    if chain['head_id'] is not None or chain['first_id'] is not None or chain['key_check'] or signatures:
+        verified = verify(db)
+        if verified['status'] == 'verified':
+            return verified
+        raise ValueError('An existing or partial audit chain is present; refusing to replace it')
+    rows = db.execute('SELECT id,actor,event,details,created FROM audit ORDER BY id').fetchall()
+    previous = ''
+    first_id = None
+    last_id = None
+    for row in rows:
+        signature = mac(signing, previous, row['id'], row['actor'], row['event'],
+                        row['details'], row['created'])
+        db.execute('INSERT INTO audit_signatures(audit_id,mac,key_id) VALUES(?,?,?)',
+                   (row['id'], signature, key_id(signing)))
+        previous = signature
+        first_id = row['id'] if first_id is None else first_id
+        last_id = row['id']
+    if last_id is not None:
+        db.execute('UPDATE audit_chain SET first_id=?,head_id=?,head_mac=?,key_check=? WHERE singleton=1',
+                   (first_id, last_id, previous, key_id(signing)))
+    result = verify(db)
+    if result['status'] != 'verified':
+        raise ValueError('Audit baseline signing failed verification')
+    return result
+
 def rotate(db, replacement_id, created):
     verified = verify(db)
     chain = state(db)
@@ -98,3 +135,20 @@ def rotate(db, replacement_id, created):
     db.execute('UPDATE audit_signatures SET key_id=? WHERE key_id IS NULL', (chain['key_check'],))
     details = json.dumps({'from_key_id': chain['key_check'], 'to_key_id': replacement_id}, sort_keys=True)
     append_signed(db, chain, None, 'audit.key_rotated', details, created, replacement)
+
+
+if __name__ == '__main__':
+    import argparse
+    import app
+
+    parser = argparse.ArgumentParser(description='Audit signing and verification utility')
+    parser.add_argument('operation', choices=('verify', 'bootstrap-existing'))
+    arguments = parser.parse_args()
+    with app.db() as db:
+        if arguments.operation == 'bootstrap-existing':
+            result = bootstrap_existing(db)
+        else:
+            result = verify(db)
+        print(json.dumps(result, sort_keys=True))
+        if result.get('status') != 'verified':
+            raise SystemExit(1)
