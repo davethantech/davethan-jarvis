@@ -37,7 +37,7 @@ async def lifespan(app):
     finally:
         sweep.cancel()
         await asyncio.gather(sweep, return_exceptions=True)
-app=FastAPI(lifespan=lifespan,title='Davethan JARVIS',version='1.0.0',docs_url=None,redoc_url=None,openapi_url=None)
+app=FastAPI(lifespan=lifespan,title='Davethan JARVIS',version='0.4.0-dev',docs_url=None,redoc_url=None,openapi_url=None)
 if hosts := os.getenv('JARVIS_ALLOWED_HOSTS', '').strip():
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=[host.strip() for host in hosts.split(',')])
 ROLES={'admin':{'read','audit','manage','approve','knowledge','chat'},'leadership':{'read','audit','approve','chat'},'employee':{'read','chat'}}
@@ -113,8 +113,8 @@ def health():
     return {
         'status': 'ok',
         'mode': mode,
-        'production_actions': False,
-        'production_actions_configured': readiness['configured_ready'],
+        'production_actions': readiness['configured_ready'],
+        'production_actions_live_verified': False,
         'readiness_url': '/api/operations/readiness',
     }
 @app.post('/api/login')
