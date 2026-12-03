@@ -155,7 +155,7 @@ def install(m):
                 blocks.insert(0, f'Executive summary. {len(matches)} authorised sources.')
             elif style == 'conversational':
                 blocks.insert(0, 'Here is what I found in your authorised sources.')
-            answer = '\\n\\n'.join(blocks)
+            answer = '\n\n'.join(blocks)
             sources = [d['id'] for d in matches]
             mode = 'local contextual retrieval'
 
@@ -183,11 +183,11 @@ def install(m):
 
         def events():
             for index, block in enumerate(blocks):
-                yield json.dumps({'type': 'text', 'text': ('\\n\\n' if index else '') + block}) + '\\n'
+                yield json.dumps({'type': 'text', 'text': ('\n\n' if index else '') + block}) + '\n'
             yield json.dumps({
                 'type': 'done', 'id': result['id'], 'sources': result['sources'],
                 'mode': result['mode'],
-            }) + '\\n'
+            }) + '\n'
 
         return StreamingResponse(
             events(), media_type='application/x-ndjson',
