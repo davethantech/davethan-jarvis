@@ -38,6 +38,30 @@ def _postgres_dsn():
                 re.search(r"(?:^|\s)(?:dbname|database)=[^\s]+", value))
 
 
+def _backup_destination():
+    uri = os.getenv("JARVIS_BACKUP_S3_URI", "").strip()
+    owner = os.getenv("JARVIS_BACKUP_S3_OWNER", "").strip()
+    parsed = urlsplit(uri)
+    return (
+        parsed.scheme == "s3" and bool(parsed.netloc) and bool(parsed.path.strip("/"))
+        and bool(re.fullmatch(r"[0-9]{12}", owner))
+    )
+
+
+def _archive_configuration():
+    required = (
+        os.getenv("JARVIS_ARCHIVE_BUCKET", "").strip(),
+        os.getenv("JARVIS_ARCHIVE_BUCKET_OWNER", "").strip(),
+        os.getenv("JARVIS_ARCHIVE_PREFIX", "").strip(),
+        os.getenv("JARVIS_ARCHIVE_STATE_DIR", "").strip(),
+    )
+    try:
+        retention = int(os.getenv("JARVIS_ARCHIVE_RETENTION_DAYS", ""))
+    except (TypeError, ValueError):
+        return False
+    return all(required) and bool(re.fullmatch(r"[0-9]{12}", required[1])) and retention > 0
+
+
 def _trusted_hosts():
     raw = os.getenv("JARVIS_ALLOWED_HOSTS", "").strip()
     hosts = [part.strip() for part in raw.split(",") if part.strip()]
@@ -86,20 +110,13 @@ def evaluate(m=None, *, deep=False, verify_integrations=False):
          "detail": "Complete a successful Google Workspace sign-in within the last seven days."},
         {"id": "backup_health", "ready": _marker("JARVIS_BACKUP_STATUS_FILE", 108000),
          "detail": "Configure and verify a successful backup marker updated within 30 hours."},
-        {"id": "off_host_backup_destination", "ready": (
-            os.getenv("JARVIS_BACKUP_S3_URI", "").startswith("s3://")
-            and bool(re.fullmatch(r"[0-9]{12}", os.getenv("JARVIS_BACKUP_S3_OWNER", "")))
-        ), "detail": "Configure an off-host S3 backup prefix and expected 12-digit AWS account owner."},
+        {"id": "off_host_backup_destination", "ready": _backup_destination(),
+         "detail": "Configure a valid off-host S3 bucket/prefix and expected 12-digit AWS account owner."},
         {"id": "recovery_health", "ready": _marker("JARVIS_RECOVERY_STATUS_FILE", 604800),
          "detail": "Complete a restore rehearsal and maintain a recovery marker updated within 7 days."},
         {"id": "immutable_audit_archive", "ready": (
-            _marker("JARVIS_ARCHIVE_STATUS_FILE", 7200)
-            and all(os.getenv(name, "").strip() for name in (
-                "JARVIS_ARCHIVE_BUCKET", "JARVIS_ARCHIVE_BUCKET_OWNER",
-                "JARVIS_ARCHIVE_PREFIX", "JARVIS_ARCHIVE_RETENTION_DAYS",
-                "JARVIS_ARCHIVE_STATE_DIR",
-            ))
-        ), "detail": "Configure a healthy immutable audit archive with independently managed retention."},
+            _marker("JARVIS_ARCHIVE_STATUS_FILE", 7200) and _archive_configuration()
+        ), "detail": "Configure a healthy immutable audit archive, a valid owner and a positive retention period."},
         {"id": "n8n_configuration", "ready": (
             os.getenv("JARVIS_N8N_ENABLED") == "1"
             and _credential("JARVIS_N8N_URL")
@@ -109,6 +126,7 @@ def evaluate(m=None, *, deep=False, verify_integrations=False):
 
     if deep:
         database_ok = False
+        database_role_ok = False
         audit_ok = False
         archive_caught_up = False
         if m is not None:
@@ -117,6 +135,13 @@ def evaluate(m=None, *, deep=False, verify_integrations=False):
                 with m.db() as db:
                     db.execute("SELECT 1").fetchone()
                     database_ok = getattr(db, "dialect", "") == "postgresql"
+                    if database_ok:
+                        role = db.execute(
+                            "SELECT rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname=current_user"
+                        ).fetchone()
+                        database_role_ok = bool(
+                            role and not role["rolsuper"] and not role["rolcreatedb"] and not role["rolcreaterole"]
+                        )
                     audit_status = audit_integrity.verify(db)
                     audit_ok = audit_status.get("status") == "verified"
                     state_dir = os.getenv("JARVIS_ARCHIVE_STATE_DIR", "").strip()
@@ -133,11 +158,14 @@ def evaluate(m=None, *, deep=False, verify_integrations=False):
                     )
             except Exception:
                 database_ok = False
+                database_role_ok = False
                 audit_ok = False
                 archive_caught_up = False
         checks.extend([
             {"id": "database_connection", "ready": database_ok,
              "detail": "The configured PostgreSQL database must accept connections."},
+            {"id": "database_role_least_privilege", "ready": database_role_ok,
+             "detail": "The JARVIS database role must not be a PostgreSQL superuser or have CREATEDB/CREATEROLE privileges."},
             {"id": "signed_audit_chain", "ready": audit_ok,
              "detail": "The live audit chain must verify with the configured signing key."},
             {"id": "audit_archive_caught_up", "ready": archive_caught_up,
