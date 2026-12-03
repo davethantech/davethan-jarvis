@@ -68,9 +68,27 @@ def install(m):
         return {'id': row.lastrowid, 'status': 'pending'}
 
     def execute_n8n(approval_id, user):
+        # Return a previously committed result without depending on current provider
+        # availability. This preserves idempotent reads after an action has finished.
+        with m.db() as lookup:
+            existing = lookup.execute('SELECT action,status FROM approvals WHERE id=?',
+                                      (approval_id,)).fetchone()
+            if not existing:
+                raise HTTPException(404, 'Approval not found')
+            if existing['action'] != N8N_WORKFLOW:
+                raise HTTPException(409, 'Approval action changed')
+            saved = lookup.execute('SELECT result FROM approval_results WHERE approval_id=?',
+                                   (approval_id,)).fetchone()
+            if saved:
+                return {'id': approval_id, 'status': 'executed',
+                        'result': json.loads(saved['result']), 'repeated': True}
+            if existing['status'] == 'executed':
+                return {'id': approval_id, 'status': 'executed',
+                        'result': None, 'repeated': True}
+
         # Fail closed until the production host, identity, data, audit, n8n and
         # operational acceptance gates have passed. This is checked immediately
-        # before any external workflow write.
+        # before any new external workflow write.
         from deployment_readiness import require_governed_actions
         try:
             require_governed_actions(m)
