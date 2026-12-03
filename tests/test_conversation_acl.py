@@ -1,5 +1,6 @@
 import app as m
 import llm_provider
+from test_app import clients
 
 
 def test_revoked_document_answer_is_not_reused_as_ai_context(clients, monkeypatch):
