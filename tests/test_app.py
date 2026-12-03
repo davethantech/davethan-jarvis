@@ -14,6 +14,20 @@ def clients(tmp_path,monkeypatch):
     return a,e
 
 def test_health(clients): assert clients[0].get('/api/health').json()['production_actions'] is False
+
+def test_dashboard_reports_configured_but_unverified_integrations(clients, monkeypatch):
+    admin, _ = clients
+    monkeypatch.setenv('JARVIS_N8N_ENABLED', '1')
+    monkeypatch.setenv('N8N_API_KEY', 'fixture-only')
+    monkeypatch.setenv('JARVIS_GITHUB_ACTIVITY_ENABLED', '1')
+    monkeypatch.setenv('JARVIS_GITHUB_ACTIVITY_REPO', 'davethantech/davethan-jarvis')
+    dashboard = admin.get('/api/dashboard').json()
+    assert dashboard['integrations']['n8n'] == 'configured; connection not verified'
+    assert dashboard['integrations']['GitHub'] == 'configured; connection not verified'
+    assert dashboard['integrations']['Google Workspace'] == 'not enabled'
+    assert dashboard['integrations']['production monitoring'] == 'not implemented'
+    assert dashboard['production_actions'] is False
+
 def test_no_public_registration(clients): assert clients[0].post('/api/register',json={}).status_code==404
 def test_rbac(clients):
     a,e=clients;assert e.get('/api/audit').status_code==403;assert e.get('/api/records/hr').status_code==403;assert e.post('/api/records',json={'kind':'projects','name':'X','status':'test'}).status_code==403

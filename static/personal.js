@@ -68,6 +68,8 @@ function personalAssistantPage(container) {
     let active = true;
     let request = null;
     let recognition = null;
+    let voiceConversation = false;
+    let voiceRestartTimer = null;
     let display = null;
     let capturing = false;
     let notificationTimer = null;
@@ -100,20 +102,144 @@ function personalAssistantPage(container) {
         window.speechSynthesis?.cancel();
     }
 
+    function stopRecognition() {
+        const current = recognition;
+        recognition = null;
+        if (!current) return;
+        current.onend = null;
+        current.onerror = null;
+        current.onresult = null;
+        try { current.abort(); } catch { /* An ended recognizer has nothing to cancel. */ }
+    }
+
+    function updateVoiceControls() {
+        voiceStart.disabled = voiceConversation;
+        voiceStop.disabled = !voiceConversation;
+        voiceStart.setAttribute('aria-pressed', String(voiceConversation));
+    }
+
+    function stopVoiceConversation(message) {
+        voiceConversation = false;
+        clearTimeout(voiceRestartTimer);
+        voiceRestartTimer = null;
+        request?.abort();
+        request = null;
+        send.disabled = false;
+        thread.disabled = false;
+        stopRecognition();
+        stopSpeech();
+        updateVoiceControls();
+        if (active && message) state('idle', message);
+    }
+
+    function scheduleVoiceRecognition() {
+        clearTimeout(voiceRestartTimer);
+        if (!voiceConversation || !active || request || speaking || recognition) return;
+        voiceRestartTimer = setTimeout(() => {
+            voiceRestartTimer = null;
+            startVoiceRecognition();
+        }, 350);
+    }
+
+    function startVoiceRecognition() {
+        if (!voiceConversation || !active || request || speaking || recognition) return;
+        const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!Speech) {
+            stopVoiceConversation('Browser speech recognition is unavailable. Use Dictate or type instead.');
+            return;
+        }
+        const engine = new Speech();
+        recognition = engine;
+        engine.lang = document.documentElement.lang || 'en';
+        engine.continuous = true;
+        engine.interimResults = true;
+        engine.onsoundstart = () => {
+            if (recognition === engine) state('voice', 'Voice detected · listening');
+        };
+        engine.onresult = event => {
+            if (!active || !voiceConversation || recognition !== engine) return;
+            let transcript = '';
+            for (let index = event.resultIndex || 0; index < event.results.length; index++) {
+                const result = event.results[index];
+                if (result.isFinal) transcript += result[0].transcript + ' ';
+            }
+            transcript = transcript.trim().slice(0, 4000);
+            if (!transcript) return;
+            input.value = transcript;
+            recognition = null;
+            engine.onend = null;
+            try { engine.stop(); } catch { /* The final result already ended recognition. */ }
+            prompt.requestSubmit();
+        };
+        engine.onerror = event => {
+            if (recognition !== engine) return;
+            if (['not-allowed', 'service-not-allowed', 'audio-capture'].includes(event.error)) {
+                stopVoiceConversation('Microphone permission or hardware unavailable. Voice conversation stopped.');
+            } else {
+                state('listening', 'Listening · waiting for speech');
+            }
+        };
+        engine.onend = () => {
+            if (recognition === engine) recognition = null;
+            scheduleVoiceRecognition();
+        };
+        try {
+            state('listening', 'Listening · microphone active in this tab');
+            engine.start();
+        } catch {
+            if (recognition === engine) recognition = null;
+            stopVoiceConversation('Could not start the microphone. Check browser permission.');
+        }
+    }
+
+    function startVoiceConversation() {
+        const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!Speech) {
+            state('idle', 'Browser speech recognition is unavailable. Use Dictate or type instead.');
+            return;
+        }
+        stopHosted();
+        interrupt();
+        voiceConversation = true;
+        updateVoiceControls();
+        state('listening', window.speechSynthesis
+            ? 'Voice conversation active · listening in this tab'
+            : 'Listening · browser speech output is unavailable');
+        startVoiceRecognition();
+    }
+
     function interrupt() {
+        voiceConversation = false;
+        clearTimeout(voiceRestartTimer);
+        voiceRestartTimer = null;
         request?.abort();
         request = null;
         stopSpeech();
-        if (recognition) {
-            const current = recognition;
-            recognition = null;
-            try { current.abort(); } catch { /* An ended recognizer has nothing to cancel. */ }
-        }
+        stopRecognition();
         if (active) {
             send.disabled = false;
             thread.disabled = false;
+            updateVoiceControls();
             state('idle', 'Interrupted');
         }
+    }
+
+    function pauseSpeech() {
+        if (!window.speechSynthesis?.speaking) {
+            state('idle', 'No browser speech is playing');
+            return;
+        }
+        window.speechSynthesis.pause();
+        state('speaking', 'Speech paused');
+    }
+
+    function resumeSpeech() {
+        if (!window.speechSynthesis?.paused) {
+            state('idle', 'Browser speech is not paused');
+            return;
+        }
+        window.speechSynthesis.resume();
+        state('speaking', 'Speaking');
     }
 
     function speak(text) {
@@ -130,7 +256,10 @@ function personalAssistantPage(container) {
         const finishSpeech = () => {
             if (epoch !== speechEpoch) return;
             speaking = Math.max(0, speaking - 1);
-            if (!speaking && !request) state('idle', 'Ready');
+            if (!speaking && !request) {
+                if (voiceConversation) scheduleVoiceRecognition();
+                else state('idle', 'Ready');
+            }
         };
         message.onend = finishSpeech;
         message.onerror = finishSpeech;
@@ -153,8 +282,14 @@ function personalAssistantPage(container) {
     const send = el('button', 'Send');
     send.type = 'submit';
     const mic = assistantButton('Dictate', () => listen(false));
-    const wake = assistantButton('Listen for “Hey Jarvis”', () => listen(true));
-    controls.append(send, mic, wake, assistantButton('Interrupt', interrupt));
+    const wake = assistantButton('Try “Hey Jarvis” in this tab', () => listen(true));
+    const voiceStart = assistantButton('Start voice conversation', startVoiceConversation);
+    const voiceStop = assistantButton('Stop voice conversation', () => stopVoiceConversation('Voice conversation stopped'));
+    const pause = assistantButton('Pause speech', pauseSpeech);
+    const resume = assistantButton('Resume speech', resumeSpeech);
+    voiceStop.disabled = true;
+    voiceStart.setAttribute('aria-pressed', 'false');
+    controls.append(send, mic, wake, voiceStart, voiceStop, pause, resume, assistantButton('Interrupt', interrupt));
     prompt.append(promptLabel, controls);
 
     async function loadHistory() {
@@ -184,6 +319,7 @@ function personalAssistantPage(container) {
         event.preventDefault();
         if (request || !active || !input.value.trim()) return;
         stopHosted();
+        stopRecognition();
         stopSpeech();
         const text = input.value.trim();
         input.value = '';
@@ -210,7 +346,7 @@ function personalAssistantPage(container) {
             await readAssistantStream(response, event => {
                 if (!active || request !== abort || event.type !== 'text') return;
                 answer.textContent += event.text;
-                if (preferences.speak_replies) speak(event.text);
+                if (preferences.speak_replies || voiceConversation) speak(event.text);
             });
         } catch (error) {
             if (active && request === abort && error.name !== 'AbortError') showError(error);
@@ -219,7 +355,8 @@ function personalAssistantPage(container) {
                 request = null;
                 send.disabled = false;
                 thread.disabled = false;
-                if (!speaking) state('idle', 'Ready');
+                if (voiceConversation && !speaking) scheduleVoiceRecognition();
+                else if (!speaking) state('idle', 'Ready');
             }
         }
     };
@@ -447,7 +584,7 @@ function personalAssistantPage(container) {
         if ([...voice.options].some(option => option.value === selected)) voice.value = selected;
     }
     window.speechSynthesis?.addEventListener?.('voiceschanged', voices);
-    settings.append(fields, el('p', 'The browser may use a speech provider. Listening stops when this view or tab is left.'));
+    settings.append(fields, el('p', 'Browser speech uses the capabilities available on this device. Microphone access is active only after you start it and stops when this view or tab is left. No background or operating-system wake-word listener is running.'));
     view.append(settings);
 
     const desktop = el('details');

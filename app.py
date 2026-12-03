@@ -136,12 +136,38 @@ def me(u=Depends(current)): return u
 def logout(request:Request,response:Response,u=Depends(current)):
     with db() as c: c.execute('DELETE FROM sessions WHERE token=?',(digest(request.cookies['jarvis_session']),)); audit(c,u['id'],'logout')
     response.delete_cookie('jarvis_session'); return {'ok':True}
+def integration_configuration(flag, required=()):
+    if os.getenv(flag) != '1':
+        return 'not enabled'
+    try:
+        missing = [name for name in required if not secret(name).strip()]
+    except RuntimeError:
+        return 'invalid credential configuration'
+    if missing:
+        return 'enabled; missing credentials: ' + ', '.join(missing)
+    return 'configured; connection not verified'
+
+
 @app.get('/api/dashboard')
 def dashboard(u=Depends(perm('read'))):
     with db() as c:
         counts={r['kind']:r['n'] for r in c.execute('SELECT kind,count(*) n FROM records GROUP BY kind') if r['kind'] not in RESTRICTED or u['role']=='admin'}
         pending=c.execute("SELECT count(*) FROM approvals WHERE status='pending' AND (actor IS NOT NULL OR ?=1)",(int(u['role']=='admin'),)).fetchone()[0] if 'approve' in ROLES[u['role']] else None
-    return {'counts':counts,'pending_approvals':pending,'integrations':{'Google Workspace':'not configured','Hostinger Mail':'not connected','GitHub':'not connected','n8n':'not installed','production monitoring':'not connected'},'production_actions':False}
+    integrations = {
+        'Google Workspace': integration_configuration(
+            'JARVIS_GOOGLE_ENABLED',
+            ('GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_REDIRECT_URI', 'GOOGLE_ALLOWED_DOMAIN'),
+        ),
+        'Hostinger Mail': integration_configuration(
+            'JARVIS_MAIL_ENABLED', ('MAIL_USERNAME', 'MAIL_PASSWORD'),
+        ),
+        'GitHub': integration_configuration(
+            'JARVIS_GITHUB_ACTIVITY_ENABLED', ('JARVIS_GITHUB_ACTIVITY_REPO',),
+        ),
+        'n8n': integration_configuration('JARVIS_N8N_ENABLED', ('N8N_API_KEY',)),
+        'production monitoring': 'not implemented',
+    }
+    return {'counts':counts,'pending_approvals':pending,'integrations':integrations,'production_actions':False}
 class Record(BaseModel):
     kind:str; name:str=Field(min_length=1,max_length=200); status:str=Field(max_length=100); notes:str=Field(default='',max_length=4000)
 @app.get('/api/records/{kind}')
