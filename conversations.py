@@ -141,8 +141,22 @@ def install(m):
                 sources = [d['id'] for d in provider_sources]
             try:
                 from llm_provider import generate, ProviderFailure, ProviderNotConfigured
-                answer = generate(b.prompt, prior, provider_sources)
-                mode = f'{provider}; local conversation history'
+                tool_evidence = []
+                if provider == 'openai' and os.getenv('JARVIS_TOOL_CALLING_ENABLED') == '1':
+                    from conversation_tools import run_turn_tools
+                    tool_result = run_turn_tools(
+                        m, u, b.prompt, prior, provider_sources, provider,
+                        os.getenv('OPENAI_MODEL', '').strip(),
+                        __import__('credentials').secret('OPENAI_API_KEY').strip(),
+                    )
+                else:
+                    tool_result = None
+                if tool_result is not None:
+                    answer, tool_evidence = tool_result
+                    mode = 'openai; conversation history; permission-checked read-only tools'
+                else:
+                    answer = generate(b.prompt, prior, provider_sources)
+                    mode = f'{provider}; local conversation history'
                 if provider_sources:
                     mode += '; authorised staff excerpts supplied'
             except ProviderNotConfigured as error:
