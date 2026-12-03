@@ -28,3 +28,6 @@ Each row separates code, mock or local test evidence, disposable runtime accepta
 | Hosted voice enterprise tools | voice_enterprise.py, hosted_voice.py, migration 14 and browser action review | Mock signaling, scoped RAG/history, permissions, budget, proposal replay and revalidation | Chromium provider events against the real disposable API, citations and reviewed Windows request | Live staging voice turn latency, spoken citation quality and provider data-handling policy |
 
 The notification relay, feed providers, billing controls and Object Lock are opt-in. CI does not exercise real company data or credentials. An infrastructure/host security review is required before rollout.
+
+
+| Conversational read-only tools | `conversation_tools.py`, `conversations.py` | Unit tests for bounded schemas, role restrictions, tool errors and provider tool-loop behavior | Disposable GitHub API and n8n test accounts verify live read adapters; conversation history remains owner-scoped | Configure authorised GitHub and n8n read credentials, enable tool calling for the approved model provider, and verify real accounts |
