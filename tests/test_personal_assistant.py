@@ -159,3 +159,34 @@ def test_assistant_inbox_respects_roles_and_desktop_scope(clients, monkeypatch):
     path = '/api/assistant/inbox'
     assert employee.get(path).json() == {'pending_approvals': None, 'desktop_requests': 1}
     assert admin.get(path).json() == {'pending_approvals': 1, 'desktop_requests': 0}
+
+
+
+def test_local_ai_turn_reports_provider_and_persists_authorised_sources(clients, monkeypatch):
+    import llm_provider
+
+    admin, employee = clients
+    monkeypatch.setenv('JARVIS_AI_ENABLED', '1')
+    monkeypatch.delenv('JARVIS_LLM_PROVIDER', raising=False)
+    monkeypatch.setattr(
+        llm_provider, 'generate',
+        lambda prompt, history, sources: 'Local model answer grounded in the guide.',
+    )
+    doc = admin.post(
+        '/api/documents',
+        json={'title': 'Orchid guide', 'body': 'Water weekly.', 'visibility': 'staff'},
+    ).json()['id']
+    cid = employee.post('/api/conversations', json={'title': 'Local AI'}).json()['id']
+
+    response = employee.post(
+        f'/api/conversations/{cid}/turns', json={'prompt': 'How do I care for an orchid?'},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload['answer'] == 'Local model answer grounded in the guide.'
+    assert payload['mode'] == 'ollama; local conversation history; authorised staff excerpts supplied'
+    assert payload['sources'] == [doc]
+
+    history = employee.get(f'/api/conversations/{cid}').json()
+    assert history[0]['answer'] == payload['answer']
+    assert json.loads(history[0]['sources']) == [doc]
