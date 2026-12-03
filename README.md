@@ -16,7 +16,7 @@ python app.py leader@example.invalid --role leadership
 uvicorn app:app --host 127.0.0.1 --port 8000
 ```
 
-Choose unique passwords of at least 14 characters when prompted. Browse to http://127.0.0.1:8000. Use fictional test records only. No open registration. To test approvals, submit as one user and review as another authorised user. Approval is recorded, never executed.
+Choose unique passwords of at least 14 characters when prompted. Browse to http://127.0.0.1:8000. Use fictional test records only. No open registration. To test approvals, submit as one user and review as another authorised user. In development, approvals are recorded but not executed. In production, only the reviewed action adapters can execute after the production-readiness gate passes and a second authorised person approves the exact payload.
 
 ## Tests
 
@@ -35,7 +35,7 @@ Administrators can use **Agent Profiles** to run departmental summaries and expl
 
 ## Optional hosted AI
 
-Disabled by default. Set `JARVIS_AI_ENABLED=1`, `OPENAI_API_KEY`, and `OPENAI_MODEL` only in an isolated environment with an authorised API project and spending limits. User prompts are sent to the provider; company documents are not. No model tool access. Live API calls have not been tested. Local mode performs keyword retrieval with document visibility filters, not semantic RAG. Do not enter confidential data. The provider adapter is not a production quota system.
+Disabled by default. Set `JARVIS_AI_ENABLED=1`, `OPENAI_API_KEY`, and `OPENAI_MODEL` only after authorising the provider and setting billing limits. Optional `JARVIS_TOOL_CALLING_ENABLED=1` exposes only registered, bounded read tools for company records, authorised knowledge, GitHub activity and n8n workflow inventory; it can submit an n8n change request for separate human approval but cannot execute the change itself. All production writes still pass through the reviewed action adapters and production-readiness gate. Local mode performs keyword retrieval with document visibility filters, not semantic RAG. Do not send confidential data to an external provider unless the data owner has approved it.
 
 ## n8n example
 
@@ -51,7 +51,7 @@ See `docs/PHASES.md` for the full scope and outstanding work.
 
 The admin dashboard includes on-demand public GitHub repository listing and fixed-domain HTTP checks. Enable with `JARVIS_PUBLIC_READ_ENABLED=1` only after authorising outbound requests. These are not private GitHub App access or server monitoring. Disabled by default; live calls have not been tested. A reachable HTTP response is not proof of application health.
 
-## Release 0.2.0 extensions
+## Historical release 0.2.0 extensions
 
 Adds record updates via PATCH, TF-IDF ranked local document retrieval with access filters, 20 manually runnable local review definitions and persisted run history, departmental agent profiles (execution disabled), and a role-filtered briefing endpoint. Dashboard links expose briefings, review catalog and agent profiles. These are local reviews, not live n8n workflows. No neural embeddings, SSO, email sending, voice, PostgreSQL migration or live integrations are delivered in this increment. Existing pilot limitations remain. The ZIP includes no credentials or database.
 
