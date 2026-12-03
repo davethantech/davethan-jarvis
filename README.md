@@ -59,3 +59,8 @@ Adds record updates via PATCH, TF-IDF ranked local document retrieval with acces
 Optional Google SSO, Hostinger IMAP header preview, semantic search endpoint, n8n workflow listing and browser voice controls. See `docs/RELEASE-0.3.md` for precise limitations. Export environment variables from a securely managed environment; `.env.example` is a reference, not automatically loaded. Google callback must use HTTPS; configure an approved Workspace domain and pre-provision test users. Do not enable external document embeddings until the data owner authorizes transmission. No SMTP delivery, workflow activation or production deployment is included.
 
 New endpoints: GET /api/integrations, GET /api/mail/preview, GET /api/n8n/workflows, POST /api/knowledge/semantic (JSON prompt), GET /api/auth/google/start and callback. Semantic endpoint is API-only; browser knowledge page still uses local lexical retrieval. See `.env.example` for settings.
+
+
+## Production readiness
+
+The release includes a fail-closed production readiness endpoint and an administrator dashboard page. See [Production enablement](docs/PRODUCTION_ENABLEMENT.md) for the exact requirements and the deliberately limited governed action scope. A deployed build is not automatically production-ready.
