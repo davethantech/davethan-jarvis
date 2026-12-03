@@ -216,6 +216,8 @@ def execute_approved(m, db, approval, user):
                               body={}, idempotency_key=key)
     else:
         workflow = _request("GET", "/workflows/" + change.workflow_id)
+        if workflow.get("active") is not True:
+            raise HTTPException(409, "Only a published workflow can be triggered")
         path = _webhook_path(workflow)
         webhook_base = os.getenv("JARVIS_N8N_WEBHOOK_BASE_URL", "").strip().rstrip("/")
         if not webhook_base:
@@ -225,7 +227,6 @@ def execute_approved(m, db, approval, user):
         if (hook_parsed.scheme != api_parsed.scheme or hook_parsed.hostname != api_parsed.hostname
                 or hook_parsed.port != api_parsed.port or hook_parsed.username or hook_parsed.password):
             raise HTTPException(503, "Webhook base must use the configured n8n host")
-        _, api_key = _configuration()
         try:
             with httpx.Client(timeout=httpx.Timeout(20, connect=5), follow_redirects=False,
                               trust_env=False) as client:
@@ -266,6 +267,8 @@ def install(m):
 
     @m.app.get("/api/n8n/workflows/{workflow_id}/history")
     def workflow_history(workflow_id: str, user=Depends(m.perm("manage"))):
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", workflow_id):
+            raise HTTPException(400, "Invalid workflow ID")
         return _request("GET", "/workflows/" + workflow_id + "/history",
                         params={"limit": 50})
 
@@ -277,6 +280,8 @@ def install(m):
 
     @m.app.get("/api/n8n/workflows/{workflow_id}/executions")
     def workflow_executions(workflow_id: str, user=Depends(m.perm("manage"))):
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", workflow_id):
+            raise HTTPException(400, "Invalid workflow ID")
         return _request("GET", "/executions",
                         params={"workflowId": workflow_id, "limit": 50, "includeData": "false"})
 
