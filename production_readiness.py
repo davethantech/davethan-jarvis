@@ -7,10 +7,11 @@ gate below has been satisfied.
 """
 import os
 import re
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from credentials import secret
-from runtime_health import health
+from runtime_health import health, read
 
 
 def _credential(name, minimum=1):
@@ -106,21 +107,32 @@ def evaluate(m=None, *, deep=False, verify_integrations=False):
     if deep:
         database_ok = False
         audit_ok = False
+        archive_caught_up = False
         if m is not None:
             try:
                 import audit_integrity
                 with m.db() as db:
                     db.execute("SELECT 1").fetchone()
                     database_ok = getattr(db, "dialect", "") == "postgresql"
-                    audit_ok = audit_integrity.verify(db).get("status") == "verified"
+                    audit_status = audit_integrity.verify(db)
+                    audit_ok = audit_status.get("status") == "verified"
+                state_dir = os.getenv("JARVIS_ARCHIVE_STATE_DIR", "").strip()
+                cursor = read(Path(state_dir) / "cursor.json", {"id": 0}) if state_dir else {"id": 0}
+                archive_caught_up = bool(
+                    audit_ok and isinstance(cursor, dict)
+                    and cursor.get("id") == audit_status.get("head_id")
+                )
             except Exception:
                 database_ok = False
                 audit_ok = False
+                archive_caught_up = False
         checks.extend([
             {"id": "database_connection", "ready": database_ok,
              "detail": "The configured PostgreSQL database must accept connections."},
             {"id": "signed_audit_chain", "ready": audit_ok,
              "detail": "The live audit chain must verify with the configured signing key."},
+            {"id": "audit_archive_caught_up", "ready": archive_caught_up,
+             "detail": "The immutable archive cursor must have reached the current signed audit-chain head."},
         ])
 
     if verify_integrations:
