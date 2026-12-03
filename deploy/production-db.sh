@@ -13,6 +13,7 @@ export PGSERVICEFILE PGPASSFILE
 mark() {
     local path="$1" status="$2"
     [[ -n "$path" ]] || return 0
+    mkdir -p "$(dirname "$path")"
     PYTHONPATH="$APP_DIR" "$PYTHON" - "$path" "$status" <<'PY'
 import sys
 from runtime_health import heartbeat
@@ -104,9 +105,15 @@ restore() {
     tables="$(psql -X -v ON_ERROR_STOP=1 "service=$service" -Atqc \
         "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'")"
     [[ "$tables" == 0 ]] || { echo 'Restore target must be empty; no existing tables will be overwritten' >&2; return 2; }
-    pg_restore --exit-on-error --single-transaction --no-owner --no-privileges --dbname="service=$service" "$file"
+    psql -X -v ON_ERROR_STOP=1 "service=$service" -Atqc "SELECT '[1,2]'::vector" >/dev/null
+    local list_file
+    list_file="$(mktemp "$BACKUP_DIR/.jarvis-restore-list.XXXXXXXX")"
+    trap 'rm -f -- "$list_file"' RETURN
+    pg_restore --list "$file" | sed -E '/EXTENSION - vector /s/^/;/' > "$list_file"
+    pg_restore --exit-on-error --single-transaction --no-owner --no-privileges \
+        --use-list="$list_file" --dbname="service=$service" "$file"
     psql -X -v ON_ERROR_STOP=1 "service=$service" -Atqc \
-        "SELECT '[1,2]'::vector; SELECT max(version) FROM schema_migrations" >/dev/null
+        "SELECT max(version) FROM schema_migrations" >/dev/null
 
     JARVIS_DATABASE_URL="service=$service" PYTHONPATH="$APP_DIR" "$PYTHON" - <<'PY'
 import app
