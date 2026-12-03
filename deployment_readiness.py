@@ -123,6 +123,18 @@ def assess(m, *, verify_n8n=False):
         "Configure JARVIS_N8N_ENABLED=1, the n8n API URL and its service API key."
     ))
 
+    n8n_instance_reviewed = _flag("JARVIS_N8N_INSTANCE_REVIEWED")
+    checks.append(_check(
+        "n8n_instance", "n8n production configuration reviewed", n8n_instance_reviewed,
+        "Review n8n's encryption key, persistent storage, exposure, backup and restore configuration; then set JARVIS_N8N_INSTANCE_REVIEWED=1."
+    ))
+
+    node_policy_reviewed = _flag("JARVIS_N8N_NODE_POLICY_REVIEWED")
+    checks.append(_check(
+        "n8n_node_policy", "n8n node and credential policy reviewed", node_policy_reviewed,
+        "Review the permitted node types and credential scopes. The current default-deny list excludes external-service, code, shell, database and file nodes; then set JARVIS_N8N_NODE_POLICY_REVIEWED=1."
+    ))
+
     write_scopes_ok = _flag("JARVIS_N8N_WRITE_SCOPES_VERIFIED")
     checks.append(_check(
         "n8n_write_scopes", "n8n write permissions verified", write_scopes_ok,
