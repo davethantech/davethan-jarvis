@@ -19,6 +19,7 @@ def test_dashboard_reports_configured_but_unverified_integrations(clients, monke
     admin, _ = clients
     monkeypatch.setenv('JARVIS_N8N_ENABLED', '1')
     monkeypatch.setenv('N8N_API_KEY', 'fixture-only')
+    monkeypatch.setenv('JARVIS_N8N_URL', 'https://n8n.example.test')
     monkeypatch.setenv('JARVIS_GITHUB_ACTIVITY_ENABLED', '1')
     monkeypatch.setenv('JARVIS_GITHUB_ACTIVITY_REPO', 'davethantech/davethan-jarvis')
     dashboard = admin.get('/api/dashboard').json()
