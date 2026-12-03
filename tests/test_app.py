@@ -89,3 +89,17 @@ def test_local_password_login_can_be_disabled_for_sso_only_production(monkeypatc
     })
     assert response.status_code == 403
     assert 'Google Workspace' in response.json()['detail']
+
+
+def test_production_readiness_endpoint_is_admin_only(clients, monkeypatch):
+    admin, employee = clients
+    import integrations
+    monkeypatch.setattr(integrations, 'n8n_status', lambda: [])
+    assert employee.get('/api/operations/readiness').status_code == 403
+    response = admin.get('/api/operations/readiness')
+    assert response.status_code == 200
+    body = response.json()
+    assert body['status'] == 'blocked'
+    assert body['production_actions'] is False
+    assert body['unrestricted_actions_supported'] is False
+    assert 'n8n_connection' in body
