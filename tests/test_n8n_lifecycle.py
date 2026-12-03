@@ -144,3 +144,32 @@ def test_webhook_execution_requires_one_post_webhook():
     flow["nodes"][0]["parameters"]["path"] = "../admin"
     with pytest.raises(HTTPException):
         n8n_lifecycle._webhook_path(flow)
+
+
+def test_approved_n8n_workflow_writes_fail_closed_without_production_readiness(
+    clients, monkeypatch
+):
+    admin, _ = clients
+    m.bootstrap("locked-reviewer@test.invalid", "fixture-password-1234", "leadership")
+    reviewer = TestClient(m.app)
+    login = reviewer.post("/api/login", json={
+        "email": "locked-reviewer@test.invalid", "password": "fixture-password-1234",
+    })
+    reviewer.headers["X-CSRF-Token"] = login.json()["csrf"]
+
+    request = admin.post("/api/approval-actions/n8n-workflow", json={
+        "operation": "create", "workflow": valid_workflow(),
+    })
+    approval_id = request.json()["approval_id"]
+    pending = next(x for x in reviewer.get("/api/approvals").json() if x["id"] == approval_id)
+    assert reviewer.post(f"/api/approvals/{approval_id}/decision", json={
+        "decision": "approved", "payload_hash": pending["payload_hash"],
+    }).status_code == 200
+
+    calls = []
+    monkeypatch.setattr(n8n_lifecycle, "_request",
+                        lambda *args, **kwargs: calls.append((args, kwargs)) or {})
+    response = admin.post(f"/api/approvals/{approval_id}/execute")
+    assert response.status_code == 503
+    assert "Production action readiness is blocked" in response.json()["detail"]
+    assert calls == []
