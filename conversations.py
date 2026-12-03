@@ -123,6 +123,7 @@ def install(m):
                     style = json.loads(saved['preferences']).get('mode', 'focused')
 
         sources = []
+        tools_used = []
         if os.getenv('JARVIS_AI_ENABLED') == '1':
             provider_sources = []
             provider = os.getenv('JARVIS_LLM_PROVIDER', 'ollama').strip().lower()
@@ -141,8 +142,25 @@ def install(m):
                 sources = [d['id'] for d in provider_sources]
             try:
                 from llm_provider import generate, ProviderFailure, ProviderNotConfigured
-                answer = generate(b.prompt, prior, provider_sources)
-                mode = f'{provider}; local conversation history'
+                tool_evidence = []
+                if provider == 'openai' and os.getenv('JARVIS_TOOL_CALLING_ENABLED') == '1':
+                    from conversation_tools import run_turn_tools
+                    tool_result = run_turn_tools(
+                        m, u, b.prompt, prior, provider_sources, provider,
+                        os.getenv('OPENAI_MODEL', '').strip(),
+                        __import__('credentials').secret('OPENAI_API_KEY').strip(),
+                    )
+                else:
+                    tool_result = None
+                if tool_result is not None:
+                    answer, tool_evidence = tool_result
+                    tools_used = sorted({item['tool'] for item in tool_evidence if item.get('tool')})
+                    mode = 'openai; conversation history'
+                    if tools_used:
+                        mode += '; read-only tools: ' + ', '.join(tools_used)
+                else:
+                    answer = generate(b.prompt, prior, provider_sources)
+                    mode = f'{provider}; local conversation history'
                 if provider_sources:
                     mode += '; authorised staff excerpts supplied'
             except ProviderNotConfigured as error:
@@ -179,7 +197,8 @@ def install(m):
             m.audit(c, u['id'], 'conversation.turn', {
                 'conversation_id': cid, 'turn_id': tid, 'source_ids': sources, 'mode': mode,
             })
-        return {'id': tid, 'answer': answer, 'sources': sources, 'mode': mode}, [answer]
+        return {'id': tid, 'answer': answer, 'sources': sources, 'mode': mode,
+                'tools_used': tools_used}, [answer]
 
     @m.app.post('/api/conversations/{cid}/turns')
     def turn(cid: int, b: Turn, u=Depends(m.perm('chat'))):
@@ -194,7 +213,7 @@ def install(m):
                 yield json.dumps({'type': 'text', 'text': ('\n\n' if index else '') + block}) + '\n'
             yield json.dumps({
                 'type': 'done', 'id': result['id'], 'sources': result['sources'],
-                'mode': result['mode'],
+                'mode': result['mode'], 'tools_used': result['tools_used'],
             }) + '\n'
 
         return StreamingResponse(
