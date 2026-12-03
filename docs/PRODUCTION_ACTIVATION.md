@@ -47,6 +47,7 @@ configuration are ready:
 ```bash
 install -o root -g root -m 0644 deploy/jarvis-backup.service /etc/systemd/system/jarvis-backup.service
 install -o root -g root -m 0644 deploy/jarvis-backup.timer /etc/systemd/system/jarvis-backup.timer
+install -o root -g root -m 0644 deploy/jarvis-restore.service /etc/systemd/system/jarvis-restore.service
 install -o root -g root -m 0644 deploy/jarvis-audit-archive.service /etc/systemd/system/jarvis-audit-archive.service
 install -o root -g root -m 0644 deploy/jarvis-audit-archive.timer /etc/systemd/system/jarvis-audit-archive.timer
 systemctl daemon-reload
@@ -83,14 +84,19 @@ systemctl status jarvis-backup.service --no-pager -l
 
 For a restore rehearsal, download a selected backup from the configured S3 prefix
 to the VPS, verify its checksum sidecar, ensure the `jarvis_restore_*` database is
-empty, install pgvector in it as the database administrator, and run:
+empty, install pgvector in it as the database administrator, and provision
+`JARVIS_RESTORE_SERVICE=jarvis_restore` in `/etc/jarvis/jarvis.env`. Add the
+selected full backup path temporarily as `JARVIS_RESTORE_FILE` in that same
+root-only file, then run:
 
 ```bash
-sudo -u jarvis env PGSERVICEFILE=/etc/jarvis/pg_service.conf PGPASSFILE=/etc/jarvis/pgpass \
-  JARVIS_RESTORE_SERVICE=jarvis_restore \
-  JARVIS_RECOVERY_STATUS_FILE=/var/lib/jarvis/recovery-status.json \
-  bash /opt/jarvis/app/deploy/production-db.sh restore /var/lib/jarvis-backups/SELECTED-BACKUP.dump
+systemctl daemon-reload
+systemctl start jarvis-restore.service
+systemctl status jarvis-restore.service --no-pager -l
 ```
+
+Remove `JARVIS_RESTORE_FILE` from the environment file after the rehearsal so a
+later service start cannot replay it.
 
 The restore command refuses a production database name, refuses a non-empty target,
 checks the dump checksum, restores transactionally, verifies the schema version and
