@@ -82,6 +82,10 @@ def evaluate(m=None, *, deep=False, verify_integrations=False):
          "detail": "Configure Google Workspace OIDC and set JARVIS_REQUIRE_GOOGLE_SSO=1 to disable password sign-in."},
         {"id": "backup_health", "ready": _marker("JARVIS_BACKUP_STATUS_FILE", 108000),
          "detail": "Configure and verify a successful backup marker updated within 30 hours."},
+        {"id": "off_host_backup_destination", "ready": (
+            os.getenv("JARVIS_BACKUP_S3_URI", "").startswith("s3://")
+            and bool(re.fullmatch(r"[0-9]{12}", os.getenv("JARVIS_BACKUP_S3_OWNER", "")))
+        ), "detail": "Configure an off-host S3 backup prefix and expected 12-digit AWS account owner."},
         {"id": "recovery_health", "ready": _marker("JARVIS_RECOVERY_STATUS_FILE", 604800),
          "detail": "Complete a restore rehearsal and maintain a recovery marker updated within 7 days."},
         {"id": "immutable_audit_archive", "ready": (
