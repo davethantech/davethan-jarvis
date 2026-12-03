@@ -1,4 +1,4 @@
-"""Isolated Davethan Jarvis pilot. No production writes or automatic external actions."""
+"""Davethan JARVIS application with explicitly governed production actions."""
 import os, secrets, hashlib, hmac, json, time, urllib.request, urllib.error
 from contextlib import contextmanager, asynccontextmanager
 from pathlib import Path
@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import asyncio
 import logging
 import audit_integrity
+import deployment_readiness
 import hosted_voice
 from credentials import secret
 
@@ -36,7 +37,7 @@ async def lifespan(app):
     finally:
         sweep.cancel()
         await asyncio.gather(sweep, return_exceptions=True)
-app=FastAPI(lifespan=lifespan,title='Davethan Jarvis isolated pilot',version='0.4.0-dev',docs_url=None,redoc_url=None,openapi_url=None)
+app=FastAPI(lifespan=lifespan,title='Davethan JARVIS',version='1.0.0',docs_url=None,redoc_url=None,openapi_url=None)
 if hosts := os.getenv('JARVIS_ALLOWED_HOSTS', '').strip():
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=[host.strip() for host in hosts.split(',')])
 ROLES={'admin':{'read','audit','manage','approve','knowledge','chat'},'leadership':{'read','audit','approve','chat'},'employee':{'read','chat'}}
@@ -105,9 +106,21 @@ def personal_asset(request: Request):
 @app.get('/api/health')
 def health():
     with db() as c: c.execute('SELECT 1').fetchone()
-    return {'status':'ok','mode':'isolated-pilot','production_actions':False}
+    readiness = deployment_readiness.assess(sys.modules[__name__], verify_n8n=False)
+    mode = os.getenv('JARVIS_DEPLOYMENT_MODE', 'production-pending').strip().lower()
+    if mode not in {'production', 'production-pending', 'development'}:
+        mode = 'invalid'
+    return {
+        'status': 'ok',
+        'mode': mode,
+        'production_actions': False,
+        'production_actions_configured': readiness['configured_ready'],
+        'readiness_url': '/api/operations/readiness',
+    }
 @app.post('/api/login')
 def login(body:Login,request:Request,response:Response):
+    if os.getenv('JARVIS_LOCAL_LOGIN_ENABLED', '1') != '1':
+        raise HTTPException(403, 'Local password login is disabled; use Google Workspace sign-in')
     email=body.email.strip().lower(); key=digest(email+'|'+(request.client.host if request.client else 'unknown')); t=int(time.time())
     with db() as c:
         attempt = c.execute(
@@ -314,6 +327,7 @@ personal_assistant.install(sys.modules[__name__])
 hosted_voice.install(sys.modules[__name__])
 import voice_enterprise
 voice_enterprise.install(sys.modules[__name__])
+deployment_readiness.install(sys.modules[__name__])
 if __name__=='__main__':
     import argparse,getpass
     p=argparse.ArgumentParser();p.add_argument('email');p.add_argument('--role',default='admin');a=p.parse_args();bootstrap(a.email,getpass.getpass('New password (14+ characters): '),a.role)
