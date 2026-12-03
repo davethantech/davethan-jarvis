@@ -93,7 +93,7 @@ PY
 }
 
 restore() {
-    local file="${1:-}"
+    local file="${1:-${JARVIS_RESTORE_FILE:-}}"
     local service="${JARVIS_RESTORE_SERVICE:-}"
     fail_marker="${JARVIS_RECOVERY_STATUS_FILE:-}"
     [[ -n "$file" && -f "$file" && ! -L "$file" ]] || { echo 'Provide a regular backup file' >&2; return 2; }
@@ -136,6 +136,6 @@ PY
 
 case "${1:-}" in
     backup) [[ $# -eq 1 ]]; backup ;;
-    restore) [[ $# -eq 2 ]]; restore "$2" ;;
+    restore) [[ $# -le 2 ]]; restore "${2:-${JARVIS_RESTORE_FILE:-}}" ;;
     *) echo 'Usage: production-db.sh backup | restore /path/to/backup.dump' >&2; exit 2 ;;
 esac
