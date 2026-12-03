@@ -67,8 +67,8 @@ def test_verified_sqlite_to_postgres_migration(tmp_path, monkeypatch):
         assert connection.execute("SELECT email FROM users ORDER BY id").fetchall() == [
             {"email": "admin@migration.test"}, {"email": "staff@migration.test"},
         ]
-        assert connection.execute("SELECT name FROM records WHERE id=?", (record_id,)).fetchone()["name"] == "Migration fixture"
-        assert connection.execute("SELECT body FROM documents WHERE id=?", (document_id,)).fetchone()["body"] == "Preserve this document body."
+        assert connection.execute("SELECT name FROM records WHERE id=%s", (record_id,)).fetchone()["name"] == "Migration fixture"
+        assert connection.execute("SELECT body FROM documents WHERE id=%s", (document_id,)).fetchone()["body"] == "Preserve this document body."
         assert connection.execute("SELECT count(*) AS n FROM sessions").fetchone()["n"] == 0
         assert audit_integrity.verify(Postgres(connection))["status"] == "verified"
         inserted = connection.execute(
