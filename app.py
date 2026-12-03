@@ -303,6 +303,8 @@ import knowledge_import
 knowledge_import.install(sys.modules[__name__])
 import approved_actions
 approved_actions.install(sys.modules[__name__])
+import n8n_lifecycle
+n8n_lifecycle.install(sys.modules[__name__])
 import agent_queue
 agent_queue.install(sys.modules[__name__])
 import workflow_delivery
