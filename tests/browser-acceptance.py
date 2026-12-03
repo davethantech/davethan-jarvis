@@ -85,6 +85,9 @@ def exercise(origin, password):
         page.goto(origin)
         login(page, 'admin@test.invalid', password)
 
+        expect(page.get_by_role('button', name='N8n workflows', exact=True)).to_be_visible()
+        page.get_by_role('button', name='N8n workflows', exact=True).click()
+        expect(page.get_by_text('Could not read the live n8n workflow inventory.', exact=False)).to_be_visible()
         page.get_by_role('button', name='Knowledge', exact=True).click()
         page.get_by_label('title', exact=True).fill('Orchid handbook')
         page.get_by_label('body', exact=True).fill('Water the orchid weekly.')
@@ -216,6 +219,7 @@ def exercise(origin, password):
         login(page, 'employee@test.invalid', password)
         expect(page.get_by_role('button', name='Agent profiles')).to_have_count(0)
         expect(page.get_by_role('button', name='Workflow history')).to_have_count(0)
+        expect(page.get_by_role('button', name='N8n workflows', exact=True)).to_have_count(0)
         expect(page.get_by_role('button', name='Operations health', exact=True)).to_have_count(0)
         page.evaluate('navigator.serviceWorker.ready')
         assert page.evaluate("""async () => {
