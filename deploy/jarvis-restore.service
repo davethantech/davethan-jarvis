@@ -1,0 +1,23 @@
+[Unit]
+Description=Davethan JARVIS controlled PostgreSQL restore rehearsal
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+User=jarvis
+Group=jarvis
+WorkingDirectory=/opt/jarvis/app
+EnvironmentFile=/etc/jarvis/jarvis.env
+Environment=PGSERVICEFILE=/etc/jarvis/pg_service.conf
+Environment=PGPASSFILE=/etc/jarvis/pgpass
+ExecStart=/bin/bash /opt/jarvis/app/deploy/production-db.sh restore
+StateDirectory=jarvis jarvis-backups
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/jarvis /var/lib/jarvis-backups
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

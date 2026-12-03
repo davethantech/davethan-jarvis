@@ -1,12 +1,12 @@
 # Reference only. Do not install until reviewed and approved.
 [Unit]
-Description=Davethan Jarvis isolated pilot
+Description=Davethan Jarvis production application
 After=network.target
 [Service]
 User=jarvis
 Group=jarvis
 WorkingDirectory=/opt/jarvis
-EnvironmentFile=/etc/jarvis/pilot.env
+EnvironmentFile=/etc/jarvis/jarvis.env
 ExecStart=/opt/jarvis/.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8000
 Restart=on-failure
 NoNewPrivileges=true

@@ -137,6 +137,8 @@ def install(m):
 
     @m.app.post('/api/approvals/{approval_id}/execute')
     def execute(approval_id: int, user=Depends(m.perm('manage'))):
+        from production_readiness import require_actions_enabled
+        require_actions_enabled(m)
         with m.db() as lookup:
             action_row = lookup.execute('SELECT action FROM approvals WHERE id=?',
                                         (approval_id,)).fetchone()

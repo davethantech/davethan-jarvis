@@ -1,0 +1,22 @@
+[Unit]
+Description=Davethan JARVIS signed audit archival
+Wants=network-online.target
+After=network-online.target jarvis.service
+[Service]
+Type=oneshot
+User=jarvis
+Group=jarvis
+WorkingDirectory=/opt/jarvis/app
+EnvironmentFile=/etc/jarvis/jarvis.env
+Environment=JARVIS_ARCHIVE_STATE_DIR=/var/lib/jarvis-audit-archive
+ExecStart=/opt/jarvis/venv/bin/python -m audit_archive
+StateDirectory=jarvis jarvis-audit-archive
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/jarvis /var/lib/jarvis-audit-archive
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

@@ -124,6 +124,9 @@ CREATE INDEX IF NOT EXISTS conversation_turns_parent ON conversation_turns(conve
         result TEXT NOT NULL, created TEXT NOT NULL
     );
 """),
+(16, """
+    ALTER TABLE sessions ADD COLUMN auth_method TEXT NOT NULL DEFAULT 'password';
+"""),
 )
 ID_TABLES = frozenset(('users','records','audit','documents','approvals','messages','workflow_runs','agent_profiles','agent_runs','conversations','conversation_turns','agent_tasks','agent_jobs','desktop_requests'))
 

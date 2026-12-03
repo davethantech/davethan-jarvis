@@ -103,13 +103,15 @@ def test_mail_adapter_reads_headers_without_mutating_messages(clients, monkeypat
     assert [call[0] for call in calls] == ['search', 'fetch']
 
 
-def test_oidc_callback_consumes_state_and_rejects_subject_conflicts(clients, monkeypatch):
+def test_oidc_callback_consumes_state_and_rejects_subject_conflicts(clients, monkeypatch, tmp_path):
     for key, value in {
         'JARVIS_GOOGLE_ENABLED': '1',
         'GOOGLE_CLIENT_ID': 'fixture',
         'GOOGLE_CLIENT_SECRET': 'fixture',
         'GOOGLE_REDIRECT_URI': 'https://testserver/api/auth/google/callback',
         'GOOGLE_ALLOWED_DOMAIN': 'test.invalid',
+        'JARVIS_REQUIRE_GOOGLE_SSO': '1',
+        'JARVIS_GOOGLE_SSO_STATUS_FILE': str(tmp_path / 'google-sso-status.json'),
     }.items():
         monkeypatch.setenv(key, value)
     exchanges = []
@@ -134,6 +136,7 @@ def test_oidc_callback_consumes_state_and_rejects_subject_conflicts(clients, mon
         assert callback.status_code == 307
         assert 'Secure' in callback.headers['set-cookie']
         assert client.get('/api/me').json()['role'] == 'employee'
+        assert (tmp_path / 'google-sso-status.json').is_file()
         replay = client.get(path, params={'code': 'fixture', 'state': state},
                             headers={'Cookie': f'jarvis_oidc={state}'})
         assert replay.status_code == 400

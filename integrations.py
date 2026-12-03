@@ -144,5 +144,7 @@ def install(m):
             link=c.execute('SELECT subject FROM oidc_links WHERE user_id=?',(u['id'],)).fetchone()
             if not link or link['subject'] != claims['sub']:
                 raise HTTPException(403, 'Identity mismatch')
-            token,csrf=secrets.token_urlsafe(32),secrets.token_urlsafe(32);c.execute('INSERT INTO sessions VALUES(?,?,?,?)',(m.digest(token),u['id'],csrf,int(time.time())+3600));m.audit(c,u['id'],'login.google')
+            token,csrf=secrets.token_urlsafe(32),secrets.token_urlsafe(32);c.execute("INSERT INTO sessions(token,user_id,csrf,expires,auth_method) VALUES(?,?,?,?,'google')",(m.digest(token),u['id'],csrf,int(time.time())+3600));m.audit(c,u['id'],'login.google')
+        from runtime_health import heartbeat
+        heartbeat(os.getenv('JARVIS_GOOGLE_SSO_STATUS_FILE'), 'ok')
         r=RedirectResponse('/');r.delete_cookie('jarvis_oidc');r.set_cookie('jarvis_session',token,secure=True,httponly=True,samesite='strict',max_age=3600);return r

@@ -1,4 +1,4 @@
-"""Isolated Davethan Jarvis pilot. No production writes or automatic external actions."""
+"""Davethan Jarvis API with gated, independently approved production actions."""
 import os, secrets, hashlib, hmac, json, time, urllib.request, urllib.error
 from contextlib import contextmanager, asynccontextmanager
 from pathlib import Path
@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 import asyncio
 import logging
 import audit_integrity
+import production_readiness
 import hosted_voice
 from credentials import secret
 
@@ -36,7 +37,7 @@ async def lifespan(app):
     finally:
         sweep.cancel()
         await asyncio.gather(sweep, return_exceptions=True)
-app=FastAPI(lifespan=lifespan,title='Davethan Jarvis isolated pilot',version='0.4.0-dev',docs_url=None,redoc_url=None,openapi_url=None)
+app=FastAPI(lifespan=lifespan,title='Davethan Jarvis',version='0.4.0',docs_url=None,redoc_url=None,openapi_url=None)
 if hosts := os.getenv('JARVIS_ALLOWED_HOSTS', '').strip():
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=[host.strip() for host in hosts.split(',')])
 ROLES={'admin':{'read','audit','manage','approve','knowledge','chat'},'leadership':{'read','audit','approve','chat'},'employee':{'read','chat'}}
@@ -72,7 +73,10 @@ class Login(BaseModel):
 def current(request:Request):
     token=request.cookies.get('jarvis_session','')
     with db() as c:
-        u=c.execute('SELECT u.id,u.email,u.role,s.csrf FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.active=1',(digest(token),int(time.time()))).fetchone()
+        query = 'SELECT u.id,u.email,u.role,s.csrf FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>? AND u.active=1'
+        if os.getenv('JARVIS_REQUIRE_GOOGLE_SSO') == '1':
+            query += " AND s.auth_method='google'"
+        u=c.execute(query,(digest(token),int(time.time()))).fetchone()
     if not u: raise HTTPException(401,'Sign in required')
     if request.method not in ('GET', 'HEAD', 'OPTIONS'):
         csrf = request.headers.get('X-CSRF-Token', '')
@@ -105,9 +109,21 @@ def personal_asset(request: Request):
 @app.get('/api/health')
 def health():
     with db() as c: c.execute('SELECT 1').fetchone()
-    return {'status':'ok','mode':'isolated-pilot','production_actions':False}
+    readiness = production_readiness.evaluate(sys.modules[__name__], deep=True, verify_integrations=True)
+    return {'status':'ok','mode':readiness['mode'],'production_actions':readiness['production_actions']}
+
+@app.get('/api/runtime')
+def runtime_configuration():
+    return {'google_sso_required': os.getenv('JARVIS_REQUIRE_GOOGLE_SSO') == '1'}
+
+@app.get('/api/production/readiness')
+def production_readiness_status(u=Depends(perm('manage'))):
+    return production_readiness.evaluate(sys.modules[__name__], deep=True, verify_integrations=True)
+
 @app.post('/api/login')
 def login(body:Login,request:Request,response:Response):
+    if os.getenv('JARVIS_REQUIRE_GOOGLE_SSO') == '1':
+        raise HTTPException(403,'Password sign-in is disabled. Continue with Google Workspace.')
     email=body.email.strip().lower(); key=digest(email+'|'+(request.client.host if request.client else 'unknown')); t=int(time.time())
     with db() as c:
         attempt = c.execute(
@@ -126,7 +142,7 @@ def login(body:Login,request:Request,response:Response):
         if not valid: audit(c,None,'login.failed')
         else:
             token=secrets.token_urlsafe(32); csrf=secrets.token_urlsafe(32)
-            c.execute('DELETE FROM attempts WHERE key=?',(key,)); c.execute('INSERT INTO sessions VALUES(?,?,?,?)',(digest(token),u['id'],csrf,t+3600)); audit(c,u['id'],'login.success')
+            c.execute('DELETE FROM attempts WHERE key=?',(key,)); c.execute("INSERT INTO sessions(token,user_id,csrf,expires,auth_method) VALUES(?,?,?,?, 'password')",(digest(token),u['id'],csrf,t+3600)); audit(c,u['id'],'login.success')
     if not valid: raise HTTPException(401,'Invalid credentials')
     response.set_cookie('jarvis_session',token,httponly=True,samesite='strict',secure=os.getenv('JARVIS_SECURE_COOKIE','0')=='1',max_age=3600)
     return {'email':u['email'],'role':u['role'],'csrf':csrf}
@@ -167,7 +183,9 @@ def dashboard(u=Depends(perm('read'))):
         'n8n': integration_configuration('JARVIS_N8N_ENABLED', ('JARVIS_N8N_URL', 'N8N_API_KEY')),
         'production monitoring': 'not implemented',
     }
-    return {'counts':counts,'pending_approvals':pending,'integrations':integrations,'production_actions':False}
+    readiness = production_readiness.evaluate(sys.modules[__name__], deep=True)
+    return {'counts':counts,'pending_approvals':pending,'integrations':integrations,
+            'production_actions':readiness['production_actions'],'production_mode':readiness['mode']}
 class Record(BaseModel):
     kind:str; name:str=Field(min_length=1,max_length=200); status:str=Field(max_length=100); notes:str=Field(default='',max_length=4000)
 @app.get('/api/records/{kind}')
