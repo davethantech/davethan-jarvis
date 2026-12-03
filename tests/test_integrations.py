@@ -34,6 +34,34 @@ def test_oidc_state(clients,monkeypatch):
 def test_n8n_read(clients,monkeypatch):
  a,e=clients;monkeypatch.setattr(i,'n8n_status',lambda:[{'id':'1','name':'Test','active':False}]);assert a.get('/api/n8n/workflows').json()[0]['active'] is False;assert e.get('/api/n8n/workflows').status_code==403
 
+def test_integrations_status_verifies_live_n8n_connection(clients, monkeypatch):
+    admin, _ = clients
+    monkeypatch.setenv('JARVIS_N8N_ENABLED', '1')
+    monkeypatch.setattr(i, 'n8n_status', lambda: [
+        {'id': 'flow-1', 'name': 'JARVIS smoke workflow', 'active': False},
+    ])
+    response = admin.get('/api/integrations')
+    assert response.status_code == 200
+    assert response.json()['n8n'] == {
+        'enabled': True, 'verified': True, 'status': 'connected', 'workflow_count': 1,
+    }
+
+
+def test_integrations_status_reports_n8n_unavailable_without_leaking_error(clients, monkeypatch):
+    from fastapi import HTTPException
+    admin, _ = clients
+    monkeypatch.setenv('JARVIS_N8N_ENABLED', '1')
+
+    def unavailable():
+        raise HTTPException(503, 'n8n API key is missing')
+
+    monkeypatch.setattr(i, 'n8n_status', unavailable)
+    response = admin.get('/api/integrations')
+    assert response.status_code == 200
+    assert response.json()['n8n'] == {
+        'enabled': True, 'verified': False, 'status': 'unavailable',
+    }
+
 
 def test_mail_adapter_reads_headers_without_mutating_messages(clients, monkeypatch):
     admin, employee = clients
