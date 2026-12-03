@@ -106,7 +106,7 @@ def personal_asset(request: Request):
 @app.get('/api/health')
 def health():
     with db() as c: c.execute('SELECT 1').fetchone()
-    readiness = production_readiness.evaluate(sys.modules[__name__])
+    readiness = production_readiness.evaluate(sys.modules[__name__], deep=True)
     return {'status':'ok','mode':readiness['mode'],'production_actions':readiness['production_actions']}
 
 @app.get('/api/runtime')
@@ -180,7 +180,7 @@ def dashboard(u=Depends(perm('read'))):
         'n8n': integration_configuration('JARVIS_N8N_ENABLED', ('JARVIS_N8N_URL', 'N8N_API_KEY')),
         'production monitoring': 'not implemented',
     }
-    readiness = production_readiness.evaluate(sys.modules[__name__])
+    readiness = production_readiness.evaluate(sys.modules[__name__], deep=True)
     return {'counts':counts,'pending_approvals':pending,'integrations':integrations,
             'production_actions':readiness['production_actions'],'production_mode':readiness['mode']}
 class Record(BaseModel):
