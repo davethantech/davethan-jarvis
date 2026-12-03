@@ -181,7 +181,7 @@ def request_for_user(m, user, arguments):
             "operation": change.operation, "requires_independent_approval": True}
 
 
-def execute_approved(m, db, approval, user):
+def perform_approved(m, approval, user):
     try:
         change = WorkflowChange.model_validate_json(approval["payload"])
     except Exception as error:
@@ -240,13 +240,6 @@ def execute_approved(m, db, approval, user):
         "versionId": result.get("versionId"), "triggered": result.get("triggered"),
         "http_status": result.get("http_status"), "response_excerpt": result.get("response_excerpt"),
     }
-    db.execute("INSERT INTO approval_results(approval_id,result,created) VALUES(?,?,?)",
-               (approval["id"], json.dumps(safe, sort_keys=True), m.now()))
-    m.audit(db, user["id"], "n8n.workflow." + operation, {
-        "approval_id": approval["id"], "workflow_id": safe["workflow_id"],
-        "version_id": safe["versionId"], "requester": approval["actor"],
-        "reviewer": approval["reviewer"],
-    })
     return safe
 
 
