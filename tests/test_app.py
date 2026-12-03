@@ -51,6 +51,16 @@ def test_approval(clients):
     assert a.post(f'/api/approvals/{i}/decision',json={'decision':'approved','payload_hash':h}).status_code==409
 def test_logout(clients):
     a,e=clients;assert e.post('/api/logout').status_code==200;assert e.get('/api/me').status_code==401
+
+def test_password_session_is_rejected_after_workspace_sso_is_required(clients, monkeypatch):
+    admin, _ = clients
+    assert admin.get('/api/me').status_code == 200
+    monkeypatch.setenv('JARVIS_REQUIRE_GOOGLE_SSO', '1')
+    assert admin.get('/api/me').status_code == 401
+    response = admin.post('/api/login', json={
+        'email': 'admin@test.invalid', 'password': 'very-long-test-password',
+    })
+    assert response.status_code == 403
 def test_invalid_login_throttle(clients):
     c=TestClient(m.app)
     for _ in range(5): assert c.post('/api/login',json={'email':'unknown@test.invalid','password':'bad'}).status_code==401
