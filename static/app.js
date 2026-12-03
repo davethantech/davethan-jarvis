@@ -527,7 +527,7 @@ async function page(p) {
     });
     $('nav').classList.remove('nav-open');
     $('workspace').classList.remove('nav-open');
-    window.scrollTo({top:0,behavior:'instant'});
+    window.scrollTo(0,0);
 }
 
 function enter() {
@@ -1140,13 +1140,21 @@ async function operationsHealth(container) {
             summary.append(el('h2','Overall status'));
             summary.append(statusBadge(status.status,status.status==='ok'?'success':'warning'));
             panel.append(summary);
+            const totalStates = value => Object.values(value || {}).reduce((sum,n) => sum + (Number(n)||0),0);
             const metrics=el('div');metrics.className='metric-grid metric-grid-three';
             metrics.append(
-                metricCard('Agent jobs',countValue(status.agent_jobs),'Queued and persisted agent jobs','✧'),
-                metricCard('Workflow deliveries',countValue(status.workflow_deliveries),'Recorded delivery attempts','⇄'),
+                metricCard('Agent jobs',countValue(totalStates(status.agent_jobs)),'Across queued, running and completed states','✧'),
+                metricCard('Workflow deliveries',countValue(totalStates(status.workflow_deliveries)),'Across recorded delivery states','⇄'),
                 metricCard('Expired leases',countValue(status.expired_agent_leases),'Leases requiring attention','◷','amber')
             );
             panel.append(metrics);
+            const stateCard=uiCard();stateCard.append(sectionHeader('Queue breakdown','Counts by persisted state.'));
+            const stateRows=[];
+            Object.entries(status.agent_jobs||{}).forEach(([state,count])=>stateRows.push(['Agent jobs · '+state,countValue(count)]));
+            Object.entries(status.workflow_deliveries||{}).forEach(([state,count])=>stateRows.push(['Workflow deliveries · '+state,countValue(count)]));
+            if(stateRows.length)stateCard.append(makeTable(['Queue state','Records'],stateRows));
+            else stateCard.append(emptyState('No queued work recorded','No agent jobs or workflow deliveries have been recorded yet.'));
+            panel.append(stateCard);
             const services=uiCard();services.append(sectionHeader('Service markers','A missing marker is not treated as healthy.'));
             const grid=el('div');grid.className='service-health-grid';
             Object.entries(status.services||{}).forEach(([name,state])=>{

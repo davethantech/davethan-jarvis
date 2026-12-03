@@ -248,3 +248,5 @@ body[data-theme=dark] .personal-assistant textarea{background:var(--surface-soft
 }
 @media(max-width:390px){.metric-grid,.integration-grid{grid-template-columns:1fr}.brand-name{font-size:17px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+
+.mobile-nav-toggle{display:none}
