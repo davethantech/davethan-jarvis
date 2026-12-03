@@ -125,7 +125,7 @@ with app.db() as db:
     if status.get('status') != 'verified':
         raise SystemExit('Restored audit chain did not verify')
     versions = [row[0] for row in db.execute('SELECT version FROM schema_migrations ORDER BY version')]
-    if not versions or versions[-1] != 15:
+    if not versions or versions[-1] != 16:
         raise SystemExit('Restored schema is not at the expected migration version')
 print('Restore rehearsal: schema and signed audit chain verified.')
 PY
