@@ -11,7 +11,7 @@ EnvironmentFile=/etc/jarvis/jarvis.env
 Environment=PGSERVICEFILE=/etc/jarvis/pg_service.conf
 Environment=PGPASSFILE=/etc/jarvis/pgpass
 ExecStart=/bin/bash /opt/jarvis/app/deploy/production-db.sh restore
-StateDirectory=jarvis
+StateDirectory=jarvis jarvis-backups
 StateDirectoryMode=0700
 UMask=0077
 NoNewPrivileges=true
