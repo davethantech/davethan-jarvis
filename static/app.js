@@ -532,6 +532,7 @@ async function page(p) {
 
 function enter() {
     $('login').hidden = true;
+    $('login').parentElement.hidden = true;
     $('workspace').hidden = false;
     $('logout').hidden = false;
     $('headerUser').textContent = user.email;
@@ -568,6 +569,7 @@ function enter() {
         nav.append(section);
     });
     $('login').hidden = true;
+    $('login').parentElement.hidden = true;
     $('workspace').hidden = false;
     page('overview');
 }
@@ -618,7 +620,9 @@ api('me').then(account => {
 
 async function conversationsPage(container) {
     const list = el('div');
+    list.className = 'conversation-list';
     const detail = el('div');
+    detail.className = 'conversation-detail';
     const create = form([['title', 'text']], async values => {
         const conversation = await api('conversations', 'POST', values);
         create.reset();
@@ -648,6 +652,7 @@ async function conversationsPage(container) {
 
     function renderTurn(history, turn) {
         const item = el('article');
+        item.className = 'conversation-turn';
         item.append(el('h3', turn.prompt), el('pre', turn.answer));
         history.append(item);
     }
@@ -658,6 +663,7 @@ async function conversationsPage(container) {
         const turns = await api(endpoint);
         if (requested !== selection) return;
         const history = el('div');
+        history.className = 'conversation-history';
         for (const turn of turns) renderTurn(history, turn);
         const prompt = form([['prompt', 'textarea']], async values => {
             const submit = prompt.querySelector('button');
@@ -698,252 +704,226 @@ async function conversationsPage(container) {
 
 
 async function agentProfilesPage(pageContent) {
-    const container = el('div');
-    pageContent.append(container);
-    const [profiles, tools] = await Promise.all([
-        api('agent-profiles'),
-        api('agent-tools'),
-    ]);
-    const create = form([['name', 'text'], ['department', 'text']], async values => {
-        await api('agent-profiles', 'POST', values);
-        await page('agent profiles');
+    const [profiles,tools]=await Promise.all([api('agent-profiles'),api('agent-tools')]);
+    const createCard=uiCard();createCard.append(sectionHeader('Departmental agents','Profiles can run local summaries and invoke explicitly supported tools.'));
+    const create=form([['name','text'],['department','text']],async values=>{
+        await api('agent-profiles','POST',values);await page('agent profiles');
     });
-    create.querySelector('button').textContent = 'Create profile';
-    const department = el('select');
-    department.name = 'department';
-    department.setAttribute('aria-label', 'department');
-    for (const name of ['operations', 'sales', 'support', 'projects', 'finance', 'hr', 'executive', 'devops', 'knowledge']) {
-        department.append(el('option', name));
-    }
-    create.elements.namedItem('department').replaceWith(department);
-    container.append(create);
-    const labels = {
-        record_summary: ['Summarize records', 'Record module'],
-        knowledge_lookup: ['Search staff documents', 'Search terms'],
-        request_review: ['Request human review', 'Review note'],
-    };
-    for (const profile of profiles) {
-        const card = el('section');
-        card.className = 'card';
-        const output = el('pre');
-        const endpoint = 'agent-profiles/' + profile.id;
-        const run = el('button', 'Run departmental summary');
-        run.onclick = async () => {
-            run.disabled = true;
-            try {
-                const result = await api(endpoint + '/run', 'POST');
-                output.textContent = JSON.stringify(result.counts, null, 2);
-            } catch (error) {
-                showError(error);
-            } finally {
-                run.disabled = false;
-            }
+    create.querySelector('button').textContent='Create agent profile';
+    const departments=el('select');departments.name='department';departments.setAttribute('aria-label','department');
+    ['operations','sales','support','projects','finance','hr','executive','devops','knowledge'].forEach(name=>departments.append(el('option',name)));
+    create.elements.namedItem('department').replaceWith(departments);
+    createCard.append(create);pageContent.append(createCard);
+    if(!profiles.length){pageContent.append(emptyState('No agent profiles yet','Create a departmental profile to configure a local summary workflow.'));return;}
+    const labels={record_summary:['Summarize records','Record module'],knowledge_lookup:['Search staff documents','Search terms'],request_review:['Request human review','Review note']};
+    const grid=el('div');grid.className='agent-grid';
+    profiles.forEach(profile=>{
+        const card=uiCard('agent-card');
+        const heading=el('div');heading.className='agent-heading';
+        heading.append(el('span','✧'),el('div',profile.name));
+        card.append(heading,statusBadge(profile.department,'neutral'));
+        const output=el('div');output.className='result-panel';
+        const endpoint='agent-profiles/'+profile.id;
+        const run=el('button','Run departmental summary');run.className='button-secondary';
+        run.onclick=async()=>{
+            run.disabled=true;
+            try{const result=await api(endpoint+'/run','POST');renderStructuredResult(output,result.counts||result);}
+            catch(error){showError(error);}
+            finally{run.disabled=false;}
         };
-        card.append(el('h2', profile.name), el('p', profile.department), run);
-        for (const { name } of tools) {
-            if (!Object.hasOwn(labels, name)) continue;
-            const [action, input] = labels[name];
-            const call = form([[input, 'text']], async values => {
-                const submit = call.querySelector('button');
-                submit.disabled = true;
-                try {
-                    const response = await api(endpoint + '/tools', 'POST', {
-                        tool: name, argument: values[input],
-                    });
-                    output.textContent = JSON.stringify(response.result, null, 2);
-                    call.reset();
-                } finally {
-                    submit.disabled = false;
-                }
+        card.append(run);
+        tools.forEach(tool=>{
+            if(!Object.hasOwn(labels,tool.name))return;
+            const [label,inputName]=labels[tool.name];
+            const call=form([[inputName,'text']],async values=>{
+                const button=call.querySelector('button');button.disabled=true;
+                try{const response=await api(endpoint+'/tools','POST',{tool:tool.name,argument:values[inputName]});renderStructuredResult(output,response.result);call.reset();}
+                finally{button.disabled=false;}
             });
-            call.querySelector('button').textContent = action;
-            call.querySelector('input').maxLength = 4000;
+            call.querySelector('button').textContent=label;call.querySelector('input').maxLength=4000;
             card.append(call);
-        }
-        const task = form([['prompt', 'textarea']], async values => {
-            const button = task.querySelector('button');
-            button.disabled = true;
-            try {
-                const result = await api(endpoint + '/tasks', 'POST', values);
-                output.textContent = JSON.stringify(result, null, 2);
-                if (result.status === 'human_review_required') {
-                    output.textContent += '\nUse Request human review to submit an approval request.';
-                }
-            } finally {
-                button.disabled = false;
-            }
         });
-        task.querySelector('button').textContent = 'Run model-directed task';
-        const taskInput = task.querySelector('textarea');
-        taskInput.maxLength = 4000;
-        card.append(task, voiceControls(taskInput), output);
-        container.append(card);
-    }
+        const task=form([['prompt','textarea']],async values=>{
+            const button=task.querySelector('button');button.disabled=true;
+            try{
+                const result=await api(endpoint+'/tasks','POST',values);
+                renderStructuredResult(output,result);
+                if(result.status==='human_review_required')output.prepend(statusBadge('Human review required','warning'));
+            }finally{button.disabled=false;}
+        });
+        task.querySelector('button').textContent='Run model-directed task';
+        task.querySelector('textarea').maxLength=4000;
+        card.append(task,voiceControls(task.querySelector('textarea')),output);
+        grid.append(card);
+    });
+    pageContent.append(grid);
 }
 
 
 
 async function n8nWorkflowsPage(container) {
-    const output = el('pre');
+    const intro = uiCard();
+    intro.append(sectionHeader('Workflow inventory','Live workflows are read from n8n. Every lifecycle change still requires independent review and an authorised manager to execute.'));
+    const refresh = el('button','Refresh live n8n workflows');
+    refresh.className = 'button-secondary';
+    intro.append(refresh);
     const list = el('div');
-    const refresh = el('button', 'Refresh live n8n workflows');
-    const explanation = el('p', 'Workflow changes are submitted as approval requests. An independent reviewer must approve the exact request, then an authorised manager must execute it. No workflow is changed by submitting a request.');
-    container.append(explanation, refresh, list);
+    list.className = 'workflow-list';
+    const output = el('div');
+    output.className = 'result-panel';
+    container.append(intro,list,output);
 
     async function requestChange(body) {
-        const result = await api('approval-actions/n8n-workflow', 'POST', body);
-        output.textContent = JSON.stringify({
-            approval_id: result.approval_id,
-            status: result.status,
-            operation: result.operation,
-            requires_independent_approval: result.requires_independent_approval
-        }, null, 2);
+        const result = await api('approval-actions/n8n-workflow','POST',body);
+        output.replaceChildren();
+        const notice = uiCard();
+        notice.append(el('strong','Approval request #' + result.approval_id + ' submitted'));
+        notice.append(el('p','The request is pending independent review. No workflow has been changed or executed yet.'));
+        notice.append(statusBadge('Pending review','warning'));
+        output.append(notice);
     }
 
-    const createForm = form([['workflow_json', 'textarea']], async values => {
-        await requestChange({operation: 'create', workflow: JSON.parse(values.workflow_json)});
+    const createForm = form([['workflow_json','textarea']], async values => {
+        await requestChange({operation:'create',workflow:JSON.parse(values.workflow_json)});
         createForm.reset();
     });
     createForm.querySelector('textarea').value = JSON.stringify({
-        name: 'JARVIS - New workflow draft',
-        nodes: [{
-            id: 'c8b7a95e-2e1f-4d73-a041-1b6d68a10001',
-            name: 'Manual Trigger',
-            type: 'n8n-nodes-base.manualTrigger',
-            typeVersion: 1,
-            position: [240, 300],
-            parameters: {}
-        }],
-        connections: {},
-        settings: {}
-    }, null, 2);
+        name:'JARVIS - New workflow draft',
+        nodes:[{id:'c8b7a95e-2e1f-4d73-a041-1b6d68a10001',name:'Manual Trigger',type:'n8n-nodes-base.manualTrigger',typeVersion:1,position:[240,300],parameters:{}}],
+        connections:{},settings:{}
+    },null,2);
     createForm.querySelector('textarea').maxLength = 100000;
     createForm.querySelector('button').textContent = 'Request workflow creation';
-    const createTitle = el('h2', 'Create workflow draft');
-    container.append(createTitle, createForm);
+    const createDetails = el('details');
+    createDetails.className = 'create-disclosure';
+    createDetails.append(el('summary','Create a workflow draft'),createForm);
 
-    const updateForm = form([['workflow_id', 'text'], ['workflow_json', 'textarea']], async values => {
-        await requestChange({
-            operation: 'update',
-            workflow_id: values.workflow_id.trim(),
-            workflow: JSON.parse(values.workflow_json)
-        });
+    const updateForm = form([['workflow_id','text'],['workflow_json','textarea']], async values => {
+        await requestChange({operation:'update',workflow_id:values.workflow_id.trim(),workflow:JSON.parse(values.workflow_json)});
         updateForm.reset();
     });
     updateForm.querySelector('textarea').maxLength = 100000;
     updateForm.querySelector('button').textContent = 'Request workflow update';
-    container.append(el('h2', 'Update an existing workflow'), updateForm);
+    const updateDetails = el('details');
+    updateDetails.className = 'create-disclosure';
+    updateDetails.append(el('summary','Request an update'),updateForm);
 
-    const triggerForm = form([['workflow_id', 'text'], ['payload_json', 'textarea']], async values => {
-        await requestChange({
-            operation: 'trigger',
-            workflow_id: values.workflow_id.trim(),
-            payload: JSON.parse(values.payload_json)
-        });
+    const triggerForm = form([['workflow_id','text'],['payload_json','textarea']], async values => {
+        await requestChange({operation:'trigger',workflow_id:values.workflow_id.trim(),payload:JSON.parse(values.payload_json)});
         triggerForm.reset();
     });
     triggerForm.querySelector('textarea').value = '{}';
     triggerForm.querySelector('button').textContent = 'Request webhook trigger';
-    container.append(el('h2', 'Trigger a published POST-webhook workflow'), triggerForm);
+    const triggerDetails = el('details');
+    triggerDetails.className = 'create-disclosure';
+    triggerDetails.append(el('summary','Request a webhook trigger'),triggerForm);
+    container.append(createDetails,updateDetails,triggerDetails);
 
     async function load() {
-        refresh.disabled = true;
+        refresh.disabled=true;
         try {
-            const workflows = await api('n8n/workflows');
+            const workflows=await api('n8n/workflows');
             list.replaceChildren();
-            if (!workflows.length) {
-                list.append(el('p', 'The n8n API is connected. No workflows exist yet.'));
+            if(!workflows.length){
+                list.append(emptyState('No workflows found','The n8n API is connected, but no workflows are currently available.'));
             }
-            for (const workflow of workflows) {
-                const card = el('section');
-                card.className = 'card';
-                const state = workflow.active ? 'Published' : 'Unpublished';
-                card.append(el('h3', workflow.name), el('p', workflow.id + ' · ' + state));
-                const lifecycle = el('button', workflow.active ? 'Request unpublish' : 'Request publish');
-                lifecycle.onclick = async () => {
-                    lifecycle.disabled = true;
-                    try {
-                        await requestChange({
-                            operation: workflow.active ? 'unpublish' : 'publish',
-                            workflow_id: String(workflow.id)
-                        });
-                    } catch (error) {
-                        showError(error);
-                    } finally {
-                        lifecycle.disabled = false;
-                    }
+            workflows.forEach(workflow=>{
+                const card=uiCard('workflow-card');
+                const top=el('div');top.className='workflow-top';
+                const title=el('div');
+                title.append(el('h3',workflow.name),el('small','Workflow ID · '+workflow.id));
+                top.append(title,statusBadge(workflow.active?'Published':'Unpublished',workflow.active?'success':'neutral'));
+                card.append(top);
+                const actions=el('div');actions.className='button-row';
+                const lifecycle=el('button',workflow.active?'Request unpublish':'Request publish');
+                lifecycle.className='button-secondary';
+                lifecycle.onclick=async()=>{
+                    lifecycle.disabled=true;
+                    try{await requestChange({operation:workflow.active?'unpublish':'publish',workflow_id:String(workflow.id)});}
+                    catch(error){showError(error);}
+                    finally{lifecycle.disabled=false;}
                 };
-                const executions = el('button', 'Load executions');
-                executions.onclick = async () => {
-                    executions.disabled = true;
-                    try {
-                        const rows = await api('n8n/workflows/' + encodeURIComponent(workflow.id) + '/executions');
-                        output.textContent = JSON.stringify(rows, null, 2);
-                    } catch (error) {
-                        showError(error);
-                    } finally {
-                        executions.disabled = false;
-                    }
+                const executions=el('button','Load executions');
+                executions.className='button-secondary';
+                executions.onclick=async()=>{
+                    executions.disabled=true;
+                    try{
+                        const rows=await api('n8n/workflows/'+encodeURIComponent(workflow.id)+'/executions');
+                        output.replaceChildren(sectionHeader('Execution records','The response below reflects records returned by n8n.'));
+                        renderStructuredResult(output,rows);
+                    }catch(error){showError(error);}
+                    finally{executions.disabled=false;}
                 };
-                card.append(lifecycle, executions);
+                actions.append(lifecycle,executions);
+                card.append(actions);
                 list.append(card);
-            }
-        } catch (error) {
+            });
+        }catch(error){
             showError(error);
-            list.replaceChildren(el('p', 'Could not read the live n8n workflow inventory. Check the Integrations page and service connection.'));
-        } finally {
-            refresh.disabled = false;
-        }
+            list.replaceChildren(emptyState('Live workflow inventory unavailable','Could not read the live n8n workflow inventory. Check the Integrations page and service connection.'));
+        }finally{refresh.disabled=false;}
     }
-    refresh.onclick = load;
-    container.append(output);
+    refresh.onclick=load;
     await load();
 }
 
-
 async function productionReadinessPage(container) {
-    const result = await api('operations/readiness');
-    container.append(
-        el('p', 'Production status: ' + result.status.toUpperCase() +
-            ' · Deployment profile: ' + result.mode),
-        el('p', 'Governed action scope: ' + result.governed_action_scope),
-        el('p', 'Unrestricted autonomous actions: not supported.')
-    );
-    const connection = el('div');
-    connection.className = 'card';
-    connection.append(el('h3', 'n8n live connection'));
-    connection.append(el('p', result.n8n_connection.detail));
+    const result=await api('operations/readiness');
+    const summary=uiCard('readiness-summary');
+    const headline=el('div');headline.className='readiness-headline';
+    const title=el('div');
+    title.append(el('p','GOVERNED ACTIONS'),el('h2',result.status==='ready'?'Production gates passed':'Production enablement is blocked'));
+    title.append(el('p','Deployment profile · '+result.mode));
+    headline.append(title,statusBadge(result.status==='ready'?'Ready':'Blocked',result.status==='ready'?'success':'warning'));
+    summary.append(headline);
+    const scope=el('p','Supported action scope: '+result.governed_action_scope+'.');
+    summary.append(scope);
+    summary.append(el('small','Unrestricted shell, code, database and autonomous execution are not supported by this release.'));
+    container.append(summary);
+
+    const connection=uiCard('readiness-connection');
+    connection.append(sectionHeader('n8n live connection','A live read check is performed when this page loads.'));
+    connection.append(statusBadge(result.n8n_connection.ok?'Connected and verified':'Connection not verified',result.n8n_connection.ok?'success':'warning'));
+    connection.append(el('p',result.n8n_connection.detail));
     container.append(connection);
-    for (const check of result.checks) {
-        const card = el('div');
-        card.className = 'card';
-        card.append(el('h3', (check.ok ? 'READY · ' : 'BLOCKED · ') + check.label));
-        card.append(el('p', check.detail));
-        container.append(card);
-    }
-    if (result.production_actions) {
-        container.append(el('p', 'All configured production gates passed. Governed n8n workflow actions remain subject to independent approval and manager execution.'));
-    } else {
-        container.append(el('p', 'External workflow execution is locked. Resolve the blocked checks above; this page does not expose credentials.'));
-    }
+
+    container.append(sectionHeader('Production acceptance gates',result.checks.filter(x=>!x.ok).length+' of '+result.checks.length+' checks remain blocked.'));
+    const grid=el('div');grid.className='readiness-grid';
+    result.checks.forEach(check=>{
+        const card=uiCard('readiness-card');
+        const top=el('div');top.className='readiness-check-top';
+        top.append(el('h3',check.label),statusBadge(check.ok?'Ready':'Blocked',check.ok?'success':'warning'));
+        card.append(top,el('p',check.detail));
+        grid.append(card);
+    });
+    container.append(grid);
+    const foot=uiCard('readiness-footnote');
+    foot.append(el('strong',result.production_actions?'Governed workflow actions are enabled':'External workflow execution remains locked'));
+    foot.append(el('p',result.production_actions?'New workflow writes still require independent approval and manager execution.':'Do not set review flags merely to clear the dashboard. Each one represents an operational acceptance task that must actually be completed.'));
+    container.append(foot);
 }
 
 async function workflowHistory(container) {
-    const list = el('div');
-    container.append(list);
-    const runs = await api('workflow-runs');
-    if (!runs.length) list.append(el('p', 'No workflow runs yet.'));
-    for (const run of runs) {
-        const result = JSON.parse(run.result);
-        const entry = el('details');
-        entry.append(
-            el('summary', run.workflow + ' · ' + result.name + ' · ' + run.created),
-            el('pre', JSON.stringify(result, null, 2)),
-        );
-        list.append(entry);
-    }
+    const runs=await api('workflow-runs');
+    container.append(sectionHeader('Workflow review history','Locally recorded review runs. These records do not indicate external automation execution.'));
+    if(!runs.length){container.append(emptyState('No workflow runs yet','Run a local review from Automation catalog to create a history entry.'));return;}
+    const rows=runs.map(run=>{
+        let result={};try{result=JSON.parse(run.result||'{}');}catch(_){}
+        return [run.workflow,result.name||'Local review',dateLabel(run.created),run.actor??'—',statusBadge('Local review','neutral')];
+    });
+    container.append(makeTable(['Workflow','Review','Created','Actor','Mode'],rows));
+    const details=el('div');details.className='history-details';
+    runs.slice(0,10).forEach(run=>{
+        let result={};try{result=JSON.parse(run.result||'{}');}catch(_){}
+        const item=el('details');item.className='technical-details';
+        item.append(el('summary',(result.name||run.workflow)+' · '+dateLabel(run.created)));
+        const note=el('p',result.limitations||'This is a local record review; no external execution took place.');
+        item.append(note);
+        const pre=el('pre');pre.textContent=JSON.stringify(result,null,2);item.append(pre);
+        details.append(item);
+    });
+    container.append(sectionHeader('Review details','Expand a run to inspect its stored result.'),details);
 }
-
 
 function voiceControls(input, getAnswer) {
     const controls = el('div');
@@ -1005,109 +985,223 @@ function voiceControls(input, getAnswer) {
 }
 
 function knowledgePage(container) {
-    const output = el('div');
-    function render(sources, answer) {
+    const output=el('div');output.className='knowledge-results';
+    function render(sources,answer){
         output.replaceChildren();
-        if (answer) output.append(el('pre', answer));
-        if (!sources.length) output.append(el('p', 'No matching sources.'));
-        for (const source of sources) {
-            const sourceLabel = '[' + source.id + '] ' + source.title;
-            const entry = el('article');
-            entry.append(el('h3', sourceLabel), el('pre', source.excerpt));
-            output.append(entry);
+        if(answer){
+            const answerCard=uiCard('knowledge-answer');
+            answerCard.append(el('h3','JARVIS response'),el('p',answer));
+            output.append(answerCard);
         }
+        if(!sources||!sources.length){
+            output.append(emptyState('No matching sources','Try a different search phrase or add a staff document.'));
+            return;
+        }
+        const list=el('div');list.className='knowledge-grid';
+        sources.forEach(source=>{
+            const card=uiCard('knowledge-source');
+            card.append(el('h3','['+source.id+'] '+source.title));
+            card.append(el('p',source.excerpt));
+            if(source.score!==undefined)card.append(el('small','Relevance score · '+source.score));
+            list.append(card);
+        });
+        output.append(list);
     }
-    const search = form([['query', 'text']], async values => {
-        render(await api('knowledge/ranked?q=' + encodeURIComponent(values.query)));
+    const searchCard=uiCard();
+    searchCard.append(sectionHeader('Search company knowledge','Search staff documents visible to your account.'));
+    const search=form([['query','text']],async values=>{
+        const data=await api('knowledge/ranked?q='+encodeURIComponent(values.query));
+        render(data);
     });
-    search.querySelector('button').textContent = 'Search documents';
-    const question = form([['prompt', 'textarea']], async values => {
-        const response = await api('intelligence/rag', 'POST', values);
-        render(response.sources, response.answer);
+    search.querySelector('input').placeholder='Search policies, projects, procedures…';
+    search.querySelector('button').textContent='Search documents';
+    searchCard.append(search);
+    const questionCard=uiCard();
+    questionCard.append(sectionHeader('Ask with sources','Answers are grounded in the accessible documents returned by retrieval.'));
+    const question=form([['prompt','textarea']],async values=>{
+        const response=await api('intelligence/rag','POST',values);
+        render(response.sources,response.answer);
     });
-    question.querySelector('button').textContent = 'Ask with sources';
-    question.querySelector('textarea').maxLength = 4000;
-    container.append(search, question);
-    if (user.role === 'admin') {
-        const add = form([['title', 'text'], ['body', 'textarea'], ['visibility', 'text']], async values => {
-            const saved = await api('documents', 'POST', values);
-            output.replaceChildren(el('p', 'Document saved as ' + saved.id));
+    question.querySelector('textarea').maxLength=4000;
+    question.querySelector('textarea').placeholder='Ask a question about company documents…';
+    question.querySelector('button').textContent='Ask with sources';
+    questionCard.append(question);
+    container.append(searchCard,questionCard);
+    if(user.role==='admin'){
+        const admin=uiCard();
+        admin.append(sectionHeader('Manage staff knowledge','Add text documents and index them for retrieval.'));
+        const add=form([['title','text'],['body','textarea'],['visibility','text']],async values=>{
+            const saved=await api('documents','POST',values);
+            output.replaceChildren(emptyState('Document saved','Document '+saved.id+' has been stored. Index it to make it searchable.'));
         });
-        add.querySelector('button').textContent = 'Save document';
-        const index = form([['document_id', 'number']], async values => {
-            const result = await api('knowledge/index/' + encodeURIComponent(values.document_id), 'POST');
-            output.replaceChildren(el('p', 'Indexed ' + result.passages + ' passages.'));
+        add.querySelector('input').placeholder='Document title';
+        add.querySelector('textarea').placeholder='Paste the approved document text…';
+        add.querySelectorAll('input')[1].placeholder='staff or admin';
+        add.querySelector('button').textContent='Save document';
+        const index=form([['document_id','number']],async values=>{
+            const result=await api('knowledge/index/'+encodeURIComponent(values.document_id),'POST');
+            output.replaceChildren(emptyState('Indexing complete',result.passages+' passages indexed.'));
         });
-        index.querySelector('button').textContent = 'Index staff document';
-        container.append(add, index);
+        index.querySelector('button').textContent='Index staff document';
+        admin.append(add,index);
+        container.append(admin);
     }
     container.append(output);
 }
 
-
 async function auditPage(container) {
-    const output = el('pre');
-    const filters = form([['event', 'text'], ['actor', 'number']], async values => {
-        const query = new URLSearchParams(Object.entries(values).filter(([, value]) => value));
-        output.textContent = JSON.stringify(await api('audit?' + query), null, 2);
+    const panel=uiCard();
+    panel.append(sectionHeader('Audit events','Filter the event log and inspect the audit integrity result.'));
+    const output=el('div');output.className='result-panel';
+    const filters=form([['event','text'],['actor','number']],async values=>{
+        const query=new URLSearchParams(Object.entries(values).filter(([,value])=>value));
+        const rows=await api('audit?'+query);
+        renderAuditRows(output,rows);
     });
-    for (const input of filters.querySelectorAll('input')) input.required = false;
-    filters.querySelector('button').textContent = 'Filter audit log';
-    container.append(filters);
-    if (user.role === 'admin') {
-        const verify = el('button', 'Verify audit integrity');
-        verify.onclick = async () => {
-            try {
-                output.textContent = JSON.stringify(await api('audit/integrity'), null, 2);
-            } catch (error) {
-                showError(error);
-            }
+    filters.querySelectorAll('input').forEach(input=>input.required=false);
+    filters.querySelector('button').textContent='Apply filters';
+    filters.querySelector('input').placeholder='Event name';
+    filters.querySelectorAll('input')[1].placeholder='Actor ID';
+    panel.append(filters);
+    if(user.role==='admin'){
+        const verify=el('button','Verify audit integrity');verify.className='button-secondary';
+        verify.onclick=async()=>{
+            verify.disabled=true;
+            try{
+                const result=await api('audit/integrity');
+                output.replaceChildren();
+                const card=uiCard();
+                card.append(el('strong',result.ok===false?'Integrity check failed':'Integrity check completed'));
+                card.append(statusBadge(result.ok===false?'Check failed':'Result returned',result.ok===false?'danger':'success'));
+                renderStructuredResult(card,result);
+                output.append(card);
+            }catch(error){showError(error);}
+            finally{verify.disabled=false;}
         };
-        container.append(verify);
+        panel.append(verify);
     }
-    container.append(output);
-    output.textContent = JSON.stringify(await api('audit'), null, 2);
+    container.append(panel,output);
+    renderAuditRows(output,await api('audit'));
+}
+function renderAuditRows(target,rows){
+    target.replaceChildren();
+    if(!rows.length){target.append(emptyState('No audit events found','No events match the selected filters.'));return;}
+    target.append(makeTable(['Event','Actor','Timestamp','Details'],rows.map(row=>{
+        const details=el('details');details.className='technical-details';
+        const summary=el('summary','View details');
+        const pre=el('pre');pre.textContent=row.details||'No details recorded';
+        details.append(summary,pre);
+        return [row.event,row.actor??'System',dateLabel(row.created),details];
+    })));
 }
 
 async function userRolesPage(container) {
-    const list = el('div');
-    container.append(list);
-    const accounts = await api('admin/users');
-    for (const account of accounts) {
-        const entry = el('div');
-        entry.append(el('p', account.email));
-        if (account.id === user.id) {
-            entry.append(el('p', account.role));
-            list.append(entry);
-            continue;
-        }
-        const label = el('label', 'Role for ' + account.email);
-        const roles = el('select');
-        for (const role of ['admin', 'leadership', 'employee']) roles.append(el('option', role));
-        roles.value = account.role;
-        label.append(roles);
-        const save = el('button', 'Save role');
-        save.onclick = async () => {
-            if (roles.value === account.role) return;
-            if (!window.confirm('Change this role and sign the user out?')) return;
-            save.disabled = true;
-            try {
-                const response = await api('admin/users/' + account.id + '/role', 'PATCH', { role: roles.value });
-                account.role = response.role;
-                roles.value = response.role;
-            } catch (error) {
-                showError(error);
-            } finally {
-                save.disabled = false;
-            }
+    const accounts=await api('admin/users');
+    container.append(sectionHeader('User access','Role changes sign the selected user out and are recorded in the audit log.'));
+    if(!accounts.length){container.append(emptyState('No provisioned accounts','Create accounts through the approved administrator provisioning process.'));return;}
+    const list=el('div');list.className='user-list';
+    accounts.forEach(account=>{
+        const card=uiCard('user-card');
+        const info=el('div');info.className='user-identity';
+        const avatar=el('span',(account.email||'U').slice(0,1).toUpperCase());avatar.className='user-avatar';
+        const name=el('div');name.append(el('strong',account.email),el('small','Account #'+account.id));
+        info.append(avatar,name,statusBadge(account.role,account.role==='admin'?'success':'neutral'));
+        card.append(info);
+        if(account.id===user.id){card.append(el('p','You are signed in with this account.'));list.append(card);return;}
+        const label=el('label','Access role');
+        const roles=el('select');['admin','leadership','employee'].forEach(role=>roles.append(el('option',role)));
+        roles.value=account.role;label.append(roles);
+        const save=el('button','Save role');save.className='button-secondary';
+        save.onclick=async()=>{
+            if(roles.value===account.role)return;
+            if(!window.confirm('Change this role and sign the user out?'))return;
+            save.disabled=true;
+            try{
+                const response=await api('admin/users/'+account.id+'/role','PATCH',{role:roles.value});
+                account.role=response.role;
+                await page('users and roles');
+            }catch(error){showError(error);save.disabled=false;}
         };
-        entry.append(label, save);
-        list.append(entry);
-    }
+        card.append(label,save);list.append(card);
+    });
+    container.append(list);
 }
 
-
 async function operationsHealth(container) {
+    const refresh=el('button','Refresh operations health');refresh.className='button-secondary';
+    const panel=el('div');panel.className='operations-health';
+    container.append(sectionHeader('System health','Based on the service and worker health markers currently exposed by JARVIS.',refresh),panel);
+    async function load(){
+        refresh.disabled=true;
+        try{
+            const status=await api('operations/queue-health');
+            panel.replaceChildren();
+            const summary=uiCard('health-summary');
+            summary.append(el('h2','Overall status'));
+            summary.append(statusBadge(status.status,status.status==='ok'?'success':'warning'));
+            panel.append(summary);
+            const metrics=el('div');metrics.className='metric-grid metric-grid-three';
+            metrics.append(
+                metricCard('Agent jobs',countValue(status.agent_jobs),'Queued and persisted agent jobs','✧'),
+                metricCard('Workflow deliveries',countValue(status.workflow_deliveries),'Recorded delivery attempts','⇄'),
+                metricCard('Expired leases',countValue(status.expired_agent_leases),'Leases requiring attention','◷','amber')
+            );
+            panel.append(metrics);
+            const services=uiCard();services.append(sectionHeader('Service markers','A missing marker is not treated as healthy.'));
+            const grid=el('div');grid.className='service-health-grid';
+            Object.entries(status.services||{}).forEach(([name,state])=>{
+                const card=el('div');card.className='service-health-item';
+                card.append(el('strong',name.replace(/_/g,' ')),statusBadge(state.status,state.status==='ok'?'success':state.status==='unconfigured'?'neutral':'warning'));
+                if(state.age_seconds!==undefined)card.append(el('small','Last seen '+countValue(state.age_seconds)+' seconds ago'));
+                grid.append(card);
+            });
+            services.append(grid);panel.append(services);
+            if((status.failed_delivery_runs||[]).length){
+                const failed=uiCard();failed.append(sectionHeader('Failed workflow deliveries','A retry creates an approval request; it does not retry automatically.'));
+                status.failed_delivery_runs.forEach(run=>{
+                    const button=el('button','Request retry approval · run '+run);button.className='button-secondary';
+                    button.onclick=async()=>{
+                        button.disabled=true;
+                        try{
+                            const result=await api('approval-actions/retry-delivery','POST',{run_id:run});
+                            button.replaceWith(statusBadge('Approval request '+result.id+' submitted','success'));
+                        }catch(error){showError(error);button.disabled=false;}
+                    };
+                    failed.append(button);
+                });
+                panel.append(failed);
+            }else panel.append(emptyState('No failed deliveries reported','JARVIS has not reported any failed workflow deliveries in this health response.'));
+        }catch(error){panel.replaceChildren(emptyState('Health data unavailable',error.message));showError(error);}
+        finally{refresh.disabled=false;}
+    }
+    refresh.onclick=load;
+    await load();
+}
+
+async function automationCatalogPage(container) {
+    const workflows=await api('workflow-catalog');
+    container.append(sectionHeader('Automation catalogue','Available local review definitions. Each run reads local JARVIS records only and does not call external systems.'));
+    if(!workflows.length){container.append(emptyState('No review definitions available','No automation catalogue entries were returned.'));return;}
+    const grid=el('div');grid.className='integration-grid';
+    workflows.forEach(workflow=>{
+        const card=uiCard('catalog-card');
+        card.append(el('span','LOCAL REVIEW · '+workflow.id),el('h3',workflow.name));
+        card.append(el('p','Sources · '+((workflow.sources||[]).join(', ')||'No source modules')));
+        card.append(statusBadge('External execution disabled','neutral'));
+        const run=el('button','Run local review');run.className='button-secondary';
+        const output=el('div');output.className='result-panel';
+        run.onclick=async()=>{
+            run.disabled=true;
+            try{const result=await api('workflow-catalog/'+workflow.id+'/run','POST');renderStructuredResult(output,result);}
+            catch(error){showError(error);}
+            finally{run.disabled=false;}
+        };
+        card.append(run,output);grid.append(card);
+    });
+    container.append(grid);
+}
+
+ {
     const panel = el('div');
     const refresh = el('button', 'Refresh operations health');
     container.append(refresh, panel);
