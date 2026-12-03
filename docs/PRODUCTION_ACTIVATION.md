@@ -36,7 +36,9 @@ commit secrets or paste them into a chat.
 The application also performs live database, signed-audit-chain and n8n API checks
 before any approved action executes. A stale or missing backup, recovery or archive
 marker closes the gate again. Google SSO must complete at least one successful
-Workspace callback within the last seven days. Once SSO is required, the application
+Workspace callback within the last seven days. Enforce MFA for the JARVIS Workspace
+users in Google Workspace admin policy; this application verifies the OIDC identity
+and domain but cannot read or enforce the Workspace MFA policy itself. Once SSO is required, the application
 rejects both new password sign-ins and previously issued password-authenticated
 sessions; only sessions issued by the Google callback are accepted. A failed check
 does not get bypassed by setting the action-enable flag.
