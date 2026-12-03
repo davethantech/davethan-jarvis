@@ -68,6 +68,15 @@ def install(m):
         return {'id': row.lastrowid, 'status': 'pending'}
 
     def execute_n8n(approval_id, user):
+        # Fail closed until the production host, identity, data, audit, n8n and
+        # operational acceptance gates have passed. This is checked immediately
+        # before any external workflow write.
+        from deployment_readiness import require_governed_actions
+        try:
+            require_governed_actions(m)
+        except RuntimeError as error:
+            raise HTTPException(503, str(error)) from error
+
         # Commit an execution claim before making the external request. A timeout or
         # process crash must never cause an automatic second webhook invocation.
         with m.db() as db:
